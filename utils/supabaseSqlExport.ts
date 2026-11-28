@@ -376,6 +376,7 @@ CREATE TABLE IF NOT EXISTS public.school_bank_account_config (
   account_number TEXT NOT NULL,
   account_name TEXT NOT NULL,
   payment_instructions TEXT,
+  result_checker_fee NUMERIC(10, 2) DEFAULT 1000.00,
   updated_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL,
   updated_by TEXT DEFAULT 'School Administrator'
 );
@@ -388,6 +389,27 @@ CREATE TABLE IF NOT EXISTS public.call_signals (
   type TEXT NOT NULL CHECK (type IN ('offer', 'answer', 'ice_candidate', 'mic_status', 'end_call')),
   signal_data JSONB NOT NULL,
   created_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS public.grading_criteria (
+  id TEXT PRIMARY KEY,
+  grade_letter TEXT NOT NULL,
+  min_score INT NOT NULL CHECK (min_score >= 0 AND min_score <= 100),
+  max_score INT NOT NULL CHECK (max_score >= 0 AND max_score <= 100),
+  remark TEXT NOT NULL,
+  description TEXT,
+  color TEXT DEFAULT '#16a34a',
+  sort_order INT DEFAULT 0 NOT NULL,
+  updated_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS public.school_settings (
+  id INT PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+  active_term TEXT DEFAULT 'First Term' NOT NULL CHECK (active_term IN ('First Term', 'Second Term', 'Third Term')),
+  active_session TEXT DEFAULT '2025/2026 Academic Session' NOT NULL,
+  admin_security_hash TEXT,
+  updated_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL,
+  updated_by TEXT DEFAULT 'School Administrator'
 );
 
 -- PHASE 3: SAFE COLUMN UPGRADES & CONSTRAINT MIGRATIONS
@@ -403,8 +425,15 @@ ALTER TABLE public.students ADD COLUMN IF NOT EXISTS admission_year INT;
 ALTER TABLE public.students ADD COLUMN IF NOT EXISTS qr_generations JSONB DEFAULT '{}'::jsonb;
 ALTER TABLE public.students ADD COLUMN IF NOT EXISTS parent_email TEXT;
 ALTER TABLE public.students ADD COLUMN IF NOT EXISTS parent_id TEXT;
+ALTER TABLE public.students ADD COLUMN IF NOT EXISTS date_of_birth DATE;
+ALTER TABLE public.students ADD COLUMN IF NOT EXISTS gender TEXT;
+ALTER TABLE public.students ADD COLUMN IF NOT EXISTS nin TEXT;
+ALTER TABLE public.students ADD COLUMN IF NOT EXISTS blood_group TEXT;
+ALTER TABLE public.students ADD COLUMN IF NOT EXISTS emergency_contact TEXT;
+ALTER TABLE public.students ADD COLUMN IF NOT EXISTS phone TEXT;
 ALTER TABLE public.students ADD COLUMN IF NOT EXISTS balance NUMERIC(12, 2) DEFAULT NULL;
 ALTER TABLE public.students ADD COLUMN IF NOT EXISTS photo TEXT;
+ALTER TABLE public.students ADD COLUMN IF NOT EXISTS created_by TEXT DEFAULT 'admin';
 
 -- Update attendance_records method check to include batch_checklist and roll call
 DO $$
@@ -419,9 +448,16 @@ ALTER TABLE public.attendance_records ADD COLUMN IF NOT EXISTS status TEXT DEFAU
 ALTER TABLE public.attendance_records ADD COLUMN IF NOT EXISTS term TEXT DEFAULT 'First Term';
 ALTER TABLE public.attendance_records ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now());
 
+ALTER TABLE public.fee_payments ADD COLUMN IF NOT EXISTS amount_paid NUMERIC(12, 2);
+ALTER TABLE public.fee_payments ADD COLUMN IF NOT EXISTS amount_remaining NUMERIC(12, 2);
+ALTER TABLE public.fee_payments ADD COLUMN IF NOT EXISTS total_expected NUMERIC(12, 2);
+ALTER TABLE public.fee_payments ADD COLUMN IF NOT EXISTS payment_method TEXT;
+ALTER TABLE public.fee_payments ADD COLUMN IF NOT EXISTS term TEXT DEFAULT 'First Term';
+ALTER TABLE public.fee_payments ADD COLUMN IF NOT EXISTS session TEXT DEFAULT '2025/2026 Academic Session';
 ALTER TABLE public.fee_payments ADD COLUMN IF NOT EXISTS receipt_file_type TEXT;
 ALTER TABLE public.fee_payments ADD COLUMN IF NOT EXISTS receipt_uploaded_at TIMESTAMPTZ;
 ALTER TABLE public.fee_payments ADD COLUMN IF NOT EXISTS messages JSONB DEFAULT '[]'::jsonb;
+ALTER TABLE public.school_bank_account_config ADD COLUMN IF NOT EXISTS result_checker_fee NUMERIC(10, 2) DEFAULT 1000.00;
 
 ALTER TABLE public.student_results ADD COLUMN IF NOT EXISTS ca_score NUMERIC(5, 2);
 ALTER TABLE public.student_results ADD COLUMN IF NOT EXISTS exam_score NUMERIC(5, 2);
@@ -696,6 +732,10 @@ DROP POLICY IF EXISTS "Anyone can read community chat messages" ON public.chat_m
 CREATE POLICY "Anyone can read community chat messages" ON public.chat_messages FOR SELECT USING (true);
 DROP POLICY IF EXISTS "Anyone can post community chat messages" ON public.chat_messages;
 CREATE POLICY "Anyone can post community chat messages" ON public.chat_messages FOR INSERT WITH CHECK (true);
+DROP POLICY IF EXISTS "Users and admins can update community chat messages" ON public.chat_messages;
+CREATE POLICY "Users and admins can update community chat messages" ON public.chat_messages FOR UPDATE USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS "Users and admins can delete community chat messages" ON public.chat_messages;
+CREATE POLICY "Users and admins can delete community chat messages" ON public.chat_messages FOR DELETE USING (true);
 
 DROP POLICY IF EXISTS "Anyone can view virtual meetings" ON public.meetings;
 CREATE POLICY "Anyone can view virtual meetings" ON public.meetings FOR SELECT USING (true);
@@ -730,7 +770,19 @@ ALTER TABLE public.call_signals ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Anyone can insert and read call signals" ON public.call_signals;
 CREATE POLICY "Anyone can insert and read call signals" ON public.call_signals FOR ALL USING (true) WITH CHECK (true);
 
--- PHASE 7: SUPABASE REALTIME CONFIGURATION (ALL 26 TABLES)
+ALTER TABLE public.grading_criteria ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Anyone can view grading criteria" ON public.grading_criteria;
+CREATE POLICY "Anyone can view grading criteria" ON public.grading_criteria FOR SELECT USING (true);
+DROP POLICY IF EXISTS "Admins can manage grading criteria" ON public.grading_criteria;
+CREATE POLICY "Admins can manage grading criteria" ON public.grading_criteria FOR ALL USING (true) WITH CHECK (true);
+
+ALTER TABLE public.school_settings ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Anyone can read school settings" ON public.school_settings;
+CREATE POLICY "Anyone can read school settings" ON public.school_settings FOR SELECT USING (true);
+DROP POLICY IF EXISTS "Admins can update school settings" ON public.school_settings;
+CREATE POLICY "Admins can update school settings" ON public.school_settings FOR ALL USING (true) WITH CHECK (true);
+
+-- PHASE 7: SUPABASE REALTIME CONFIGURATION
 ALTER TABLE public.profiles REPLICA IDENTITY FULL;
 ALTER TABLE public.students REPLICA IDENTITY FULL;
 ALTER TABLE public.parents REPLICA IDENTITY FULL;
@@ -757,6 +809,11 @@ ALTER TABLE public.admin_realtime_events REPLICA IDENTITY FULL;
 ALTER TABLE public.call_recordings REPLICA IDENTITY FULL;
 ALTER TABLE public.school_bank_account_config REPLICA IDENTITY FULL;
 ALTER TABLE public.call_signals REPLICA IDENTITY FULL;
+ALTER TABLE public.assignments REPLICA IDENTITY FULL;
+ALTER TABLE public.assignment_submissions REPLICA IDENTITY FULL;
+ALTER TABLE public.result_checker_fees REPLICA IDENTITY FULL;
+ALTER TABLE public.grading_criteria REPLICA IDENTITY FULL;
+ALTER TABLE public.school_settings REPLICA IDENTITY FULL;
 
 DO $$
 DECLARE
@@ -767,7 +824,8 @@ DECLARE
     'courses', 'announcements', 'admissions', 'school_calendar',
     'result_publish_requests', 'timed_staff_delegations', 'user_pages_access', 'timetables',
     'parent_staff_messages', 'chat_channels', 'chat_messages', 'meetings', 'call_sessions', 'admin_realtime_events',
-    'call_recordings', 'school_bank_account_config', 'call_signals'
+    'call_recordings', 'school_bank_account_config', 'call_signals', 'assignments', 'assignment_submissions',
+    'result_checker_fees', 'grading_criteria', 'school_settings'
   ];
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_publication WHERE pubname = 'supabase_realtime') THEN
@@ -784,23 +842,32 @@ BEGIN
   END LOOP;
 END $$;
 
--- PHASE 8: RECEIPTS STORAGE BUCKET
+-- PHASE 8: STORAGE BUCKETS (RECEIPTS, CALL RECORDINGS, ASSIGNMENTS)
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM information_schema.schemata WHERE schema_name = 'storage') THEN
     INSERT INTO storage.buckets (id, name, public)
-    VALUES ('receipts', 'receipts', true)
+    VALUES
+      ('receipts', 'receipts', true),
+      ('call_recordings', 'call_recordings', true),
+      ('assignments', 'assignments', true)
     ON CONFLICT (id) DO NOTHING;
 
     DROP POLICY IF EXISTS "Public can view payment receipts" ON storage.objects;
     CREATE POLICY "Public can view payment receipts"
       ON storage.objects FOR SELECT
-      USING (bucket_id = 'receipts');
+      USING (bucket_id IN ('receipts', 'call_recordings', 'assignments'));
 
     DROP POLICY IF EXISTS "Anyone can upload payment receipts" ON storage.objects;
     CREATE POLICY "Anyone can upload payment receipts"
       ON storage.objects FOR INSERT
-      WITH CHECK (bucket_id = 'receipts');
+      WITH CHECK (bucket_id IN ('receipts', 'call_recordings', 'assignments'));
+
+    DROP POLICY IF EXISTS "School buckets update and delete access" ON storage.objects;
+    CREATE POLICY "School buckets update and delete access"
+      ON storage.objects FOR ALL
+      USING (bucket_id IN ('receipts', 'call_recordings', 'assignments'))
+      WITH CHECK (bucket_id IN ('receipts', 'call_recordings', 'assignments'));
   END IF;
 EXCEPTION WHEN OTHERS THEN NULL;
 END $$;
@@ -943,7 +1010,7 @@ VALUES
 ON CONFLICT (id) DO NOTHING;
 
 INSERT INTO public.school_bank_account_config (
-  id, bank_name, account_number, account_name, payment_instructions, updated_at, updated_by
+  id, bank_name, account_number, account_name, payment_instructions, result_checker_fee, updated_at, updated_by
 )
 VALUES (
   'primary_account',
@@ -951,20 +1018,28 @@ VALUES (
   '2034891120',
   'God''s Hand International Model School',
   'Pay directly via USSD, mobile bank app, or branch deposit. Use your child''s Name and Student ID as payment reference narration.',
+  1000.00,
   timezone('utc'::text, now()),
   'Proprietor / Bursary'
 )
 ON CONFLICT (id) DO NOTHING;
 
-DO $$
-BEGIN
-  IF EXISTS (SELECT 1 FROM information_schema.schemata WHERE schema_name = 'storage') THEN
-    INSERT INTO storage.buckets (id, name, public)
-    VALUES ('call_recordings', 'call_recordings', true)
-    ON CONFLICT (id) DO NOTHING;
-  END IF;
-EXCEPTION WHEN OTHERS THEN NULL;
-END $$;
+INSERT INTO public.grading_criteria (id, grade_letter, min_score, max_score, remark, description, color, sort_order)
+VALUES
+  ('gc-1', 'A1', 75, 100, 'Excellence', 'Exceptional academic distinction and comprehensive subject mastery', '#16a34a', 1),
+  ('gc-2', 'B2', 70, 74, 'Very Good', 'High competence with strong analytical understanding', '#2563eb', 2),
+  ('gc-3', 'B3', 65, 69, 'Good', 'Above average mastery with commendable dedication', '#0284c7', 3),
+  ('gc-4', 'C4', 60, 64, 'Credit', 'Solid understanding and satisfactory performance', '#d97706', 4),
+  ('gc-5', 'C5', 55, 59, 'Credit', 'Good foundational grasp of concepts', '#ca8a04', 5),
+  ('gc-6', 'C6', 50, 54, 'Credit', 'Acceptable pass meeting core criteria', '#eab308', 6),
+  ('gc-7', 'D7', 45, 49, 'Pass', 'Fair performance with room for improvement', '#ea580c', 7),
+  ('gc-8', 'E8', 40, 44, 'Pass', 'Marginal pass requiring closer attention', '#dc2626', 8),
+  ('gc-9', 'F9', 0, 39, 'Fail / Remedial', 'Below minimum requirement, remedial mentoring required', '#991b1b', 9)
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO public.school_settings (id, active_term, active_session, updated_by)
+VALUES (1, 'First Term', '2025/2026 Academic Session', 'School Administrator')
+ON CONFLICT (id) DO NOTHING;
 `;
 
 /**

@@ -91,6 +91,7 @@ interface AdminPanelProps {
   onUpdateTeacherPermissions?: (teacherId: string, allowedPages: StaffPagePermission[]) => void;
   onUpdateTeacher?: (teacherId: string, updates: Partial<TeacherAccount>) => void;
   onDeleteTeacher?: (teacherId: string) => void;
+  onAdminLinkChild?: (parentId: string, studentId: string) => boolean | void;
   onAdminUnlinkChild?: (parentId: string, studentId: string) => void;
   onConfirmPayment?: (paymentId: string, adminNote?: string) => void;
   onDeclinePayment?: (paymentId: string, reason: string) => void;
@@ -150,6 +151,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   onToggleStudentEntry,
   onUpdateTeacherPermissions,
   onDeleteTeacher,
+  onAdminLinkChild,
   onAdminUnlinkChild,
   onConfirmPayment,
   onDeclinePayment,
@@ -216,6 +218,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [adminParentRel, setAdminParentRel] = useState<'Father' | 'Mother' | 'Guardian' | 'Other'>('Mother');
   const [adminParentAddress, setAdminParentAddress] = useState('');
   const [adminParentSelectedPupils, setAdminParentSelectedPupils] = useState<string[]>([]);
+  const [linkTargetStudentByParent, setLinkTargetStudentByParent] = useState<Record<string, string>>({});
 
   const handleAdminCreateStudent = (e: React.FormEvent) => {
     e.preventDefault();
@@ -3756,7 +3759,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       </div>
 
                       {/* Linked Children List */}
-                      <div>
+                      <div className="space-y-4">
                         <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-3">
                           Currently Linked Children & Pupils (Admin Controlled):
                         </p>
@@ -3788,6 +3791,44 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                             ))}
                           </div>
                         )}
+
+                        {onAdminLinkChild && (() => {
+                          const linkedIdsSet = new Set(linkedStudentObjs.map(ls => ls.id));
+                          const unlinkedStudents = (students || []).filter(s => !linkedIdsSet.has(s.id));
+                          const selectedStudentId = linkTargetStudentByParent[p.id] || '';
+                          return (
+                            <div className="pt-3 border-t border-slate-100 flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+                              <select
+                                value={selectedStudentId}
+                                onChange={(e) => setLinkTargetStudentByParent(prev => ({ ...prev, [p.id]: e.target.value }))}
+                                className="flex-1 min-h-[44px] px-3.5 py-2 bg-slate-50 border-2 border-slate-200 rounded-xl text-xs font-bold text-blue-950 focus:bg-white focus:border-blue-900 outline-none"
+                              >
+                                <option value="">
+                                  {unlinkedStudents.length === 0
+                                    ? 'All enrolled pupils are already linked to this parent'
+                                    : '— Select an enrolled pupil to link (Admin Only) —'}
+                                </option>
+                                {unlinkedStudents.map(st => (
+                                  <option key={st.id} value={st.id}>
+                                    {st.name} ({st.grade}) • ID: {st.id}
+                                  </option>
+                                ))}
+                              </select>
+                              <button
+                                type="button"
+                                disabled={!selectedStudentId}
+                                onClick={() => {
+                                  if (!selectedStudentId) return;
+                                  onAdminLinkChild(p.id, selectedStudentId);
+                                  setLinkTargetStudentByParent(prev => ({ ...prev, [p.id]: '' }));
+                                }}
+                                className="min-h-[44px] px-4 py-2 bg-blue-900 hover:bg-blue-800 disabled:opacity-40 text-yellow-400 font-black text-[11px] uppercase tracking-wider rounded-xl shadow-sm transition-all shrink-0"
+                              >
+                                + Link Pupil to Parent
+                              </button>
+                            </div>
+                          );
+                        })()}
                       </div>
                     </div>
                   );

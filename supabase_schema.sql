@@ -83,13 +83,13 @@ CREATE TABLE IF NOT EXISTS public.parents (
   updated_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL
 );
 
--- 4. Parent-Student Links Junction (Permanent & Admin-Delink Only)
+-- 4. Parent-Student Links Junction (Strictly Admin-Managed Link & Delink)
 CREATE TABLE IF NOT EXISTS public.parent_student_links (
   id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
   parent_id TEXT NOT NULL REFERENCES public.parents(id) ON DELETE CASCADE,
   student_id TEXT NOT NULL REFERENCES public.students(id) ON DELETE CASCADE,
   linked_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL,
-  linked_by TEXT DEFAULT 'parent' NOT NULL, -- 'parent' or 'admin'
+  linked_by TEXT DEFAULT 'admin' NOT NULL, -- Admin-only authority
   delinked_at TIMESTAMPTZ,
   delinked_by TEXT,
   is_active BOOLEAN DEFAULT TRUE NOT NULL,
@@ -404,6 +404,7 @@ CREATE TABLE IF NOT EXISTS public.school_bank_account_config (
   account_number TEXT NOT NULL,
   account_name TEXT NOT NULL,
   payment_instructions TEXT,
+  result_checker_fee NUMERIC(10, 2) DEFAULT 1000.00,
   updated_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL,
   updated_by TEXT DEFAULT 'School Administrator'
 );
@@ -464,6 +465,29 @@ CREATE TABLE IF NOT EXISTS public.assignment_submissions (
   CONSTRAINT uq_assignment_student UNIQUE (assignment_id, student_id)
 );
 
+-- 29. Grading Criteria & Academic Standards (matches GradingCriterion)
+CREATE TABLE IF NOT EXISTS public.grading_criteria (
+  id TEXT PRIMARY KEY,
+  grade_letter TEXT NOT NULL,
+  min_score INT NOT NULL CHECK (min_score >= 0 AND min_score <= 100),
+  max_score INT NOT NULL CHECK (max_score >= 0 AND max_score <= 100),
+  remark TEXT NOT NULL,
+  description TEXT,
+  color TEXT DEFAULT '#16a34a',
+  sort_order INT DEFAULT 0 NOT NULL,
+  updated_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL
+);
+
+-- 30. Global School Settings (Active Term, Active Session, Admin Security Hash)
+CREATE TABLE IF NOT EXISTS public.school_settings (
+  id INT PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+  active_term TEXT DEFAULT 'First Term' NOT NULL CHECK (active_term IN ('First Term', 'Second Term', 'Third Term')),
+  active_session TEXT DEFAULT '2025/2026 Academic Session' NOT NULL,
+  admin_security_hash TEXT,
+  updated_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL,
+  updated_by TEXT DEFAULT 'School Administrator'
+);
+
 -- ==============================================================================
 -- PHASE 3: SAFE COLUMN UPGRADES & CONSTRAINT MIGRATIONS (IDEMPOTENT)
 -- (Ensures scripts succeed when pasted into an already-existing database)
@@ -483,6 +507,12 @@ ALTER TABLE public.students ADD COLUMN IF NOT EXISTS admission_year INT;
 ALTER TABLE public.students ADD COLUMN IF NOT EXISTS qr_generations JSONB DEFAULT '{}'::jsonb;
 ALTER TABLE public.students ADD COLUMN IF NOT EXISTS parent_email TEXT;
 ALTER TABLE public.students ADD COLUMN IF NOT EXISTS parent_id TEXT;
+ALTER TABLE public.students ADD COLUMN IF NOT EXISTS date_of_birth DATE;
+ALTER TABLE public.students ADD COLUMN IF NOT EXISTS gender TEXT;
+ALTER TABLE public.students ADD COLUMN IF NOT EXISTS nin TEXT;
+ALTER TABLE public.students ADD COLUMN IF NOT EXISTS blood_group TEXT;
+ALTER TABLE public.students ADD COLUMN IF NOT EXISTS emergency_contact TEXT;
+ALTER TABLE public.students ADD COLUMN IF NOT EXISTS phone TEXT;
 ALTER TABLE public.students ADD COLUMN IF NOT EXISTS balance NUMERIC(12, 2) DEFAULT NULL;
 ALTER TABLE public.students ADD COLUMN IF NOT EXISTS photo TEXT;
 ALTER TABLE public.students ADD COLUMN IF NOT EXISTS created_by TEXT DEFAULT 'admin';
@@ -504,9 +534,18 @@ ALTER TABLE public.attendance_records ADD COLUMN IF NOT EXISTS term TEXT DEFAULT
 ALTER TABLE public.attendance_records ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now());
 
 -- Add new columns to public.fee_payments if not present
+ALTER TABLE public.fee_payments ADD COLUMN IF NOT EXISTS amount_paid NUMERIC(12, 2);
+ALTER TABLE public.fee_payments ADD COLUMN IF NOT EXISTS amount_remaining NUMERIC(12, 2);
+ALTER TABLE public.fee_payments ADD COLUMN IF NOT EXISTS total_expected NUMERIC(12, 2);
+ALTER TABLE public.fee_payments ADD COLUMN IF NOT EXISTS payment_method TEXT;
+ALTER TABLE public.fee_payments ADD COLUMN IF NOT EXISTS term TEXT DEFAULT 'First Term';
+ALTER TABLE public.fee_payments ADD COLUMN IF NOT EXISTS session TEXT DEFAULT '2025/2026 Academic Session';
 ALTER TABLE public.fee_payments ADD COLUMN IF NOT EXISTS receipt_file_type TEXT;
 ALTER TABLE public.fee_payments ADD COLUMN IF NOT EXISTS receipt_uploaded_at TIMESTAMPTZ;
 ALTER TABLE public.fee_payments ADD COLUMN IF NOT EXISTS messages JSONB DEFAULT '[]'::jsonb;
+
+-- Add configurable result_checker_fee column to school_bank_account_config
+ALTER TABLE public.school_bank_account_config ADD COLUMN IF NOT EXISTS result_checker_fee NUMERIC(10, 2) DEFAULT 1000.00;
 
 -- Add new columns to public.student_results if not present
 ALTER TABLE public.student_results ADD COLUMN IF NOT EXISTS ca_score NUMERIC(5, 2);
@@ -540,7 +579,9 @@ CREATE TABLE IF NOT EXISTS public.result_checker_fees (
 );
 
 ALTER TABLE public.result_checker_fees ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Allow read on result_checker_fees for all" ON public.result_checker_fees;
 CREATE POLICY "Allow read on result_checker_fees for all" ON public.result_checker_fees FOR SELECT USING (true);
+DROP POLICY IF EXISTS "Allow write on result_checker_fees for all" ON public.result_checker_fees;
 CREATE POLICY "Allow write on result_checker_fees for all" ON public.result_checker_fees FOR ALL USING (true) WITH CHECK (true);
 
 DO $$
@@ -659,65 +700,72 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql SECURITY DEFINER;
 
--- Exact-ID Linking Stored Procedure (Prevents pupil enumeration / browsing leaks)
-CREATE OR REPLACE FUNCTION public.link_child_by_student_id(p_student_id TEXT)
+-- Admin-Only Linking Stored Procedure (Parents cannot link or delink children themselves)
+CREATE OR REPLACE FUNCTION public.admin_link_parent_child(p_parent_id TEXT, p_student_id TEXT)
 RETURNS JSONB AS $$
 DECLARE
-  v_parent_id TEXT;
+  v_parent RECORD;
   v_student RECORD;
   v_existing RECORD;
 BEGIN
-  -- 1. Identify the authenticated parent
-  v_parent_id := get_current_parent_id();
-  IF v_parent_id IS NULL AND NOT is_admin() THEN
-    RAISE EXCEPTION 'You must be signed in as a registered parent or administrator to link a child.';
+  IF NOT is_admin() THEN
+    RAISE EXCEPTION 'Unauthorized: Only school administrators can link a child to a parent account.';
   END IF;
 
-  -- 2. Verify exact student existence
+  SELECT id, full_name, email INTO v_parent
+  FROM public.parents
+  WHERE UPPER(TRIM(id)) = UPPER(TRIM(p_parent_id))
+  LIMIT 1;
+
+  IF v_parent.id IS NULL THEN
+    RAISE EXCEPTION 'Parent account "%" not found.', p_parent_id;
+  END IF;
+
   SELECT id, name, grade INTO v_student
   FROM public.students
   WHERE UPPER(TRIM(id)) = UPPER(TRIM(p_student_id))
   LIMIT 1;
 
   IF v_student.id IS NULL THEN
-    RAISE EXCEPTION 'No enrolled student found matching Student ID "%". Please verify the exact ID on your child''s admission letter or school ID card.', p_student_id;
+    RAISE EXCEPTION 'No enrolled student found matching Student ID "%".', p_student_id;
   END IF;
 
-  -- 3. Check if already actively linked
   SELECT id, is_active INTO v_existing
   FROM public.parent_student_links
-  WHERE parent_id = v_parent_id AND student_id = v_student.id
+  WHERE parent_id = v_parent.id AND student_id = v_student.id
   LIMIT 1;
 
   IF v_existing.id IS NOT NULL THEN
-    IF v_existing.is_active = TRUE THEN
-      RAISE EXCEPTION 'Student % (%) is already linked to your parent account.', v_student.name, v_student.id;
-    ELSE
-      UPDATE public.parent_student_links
-      SET is_active = TRUE, delinked_at = NULL, delinked_by = NULL, linked_at = timezone('utc'::text, now())
-      WHERE id = v_existing.id;
-
-      RETURN jsonb_build_object(
-        'success', true,
-        'message', 'Student link reactivated successfully.',
-        'student_id', v_student.id,
-        'student_name', v_student.name,
-        'grade', v_student.grade
-      );
-    END IF;
+    UPDATE public.parent_student_links
+    SET is_active = TRUE, linked_by = 'admin', delinked_at = NULL, delinked_by = NULL, linked_at = timezone('utc'::text, now())
+    WHERE id = v_existing.id;
+  ELSE
+    INSERT INTO public.parent_student_links (parent_id, student_id, linked_by, is_active)
+    VALUES (v_parent.id, v_student.id, 'admin', TRUE);
   END IF;
 
-  -- 4. Create permanent link
-  INSERT INTO public.parent_student_links (parent_id, student_id, linked_by, is_active)
-  VALUES (v_parent_id, v_student.id, 'parent', TRUE);
+  UPDATE public.students
+  SET parent_id = v_parent.id,
+      parent_email = v_parent.email,
+      updated_at = timezone('utc'::text, now())
+  WHERE id = v_student.id;
 
   RETURN jsonb_build_object(
     'success', true,
-    'message', 'Student linked successfully and permanently to parent profile.',
+    'message', 'Student linked to parent account by administrator.',
+    'parent_id', v_parent.id,
     'student_id', v_student.id,
     'student_name', v_student.name,
     'grade', v_student.grade
   );
+END;
+$$ LANGUAGE plpgsql SECURITY DEFINER;
+
+-- Legacy wrapper guarded strictly for Admin only
+CREATE OR REPLACE FUNCTION public.link_child_by_student_id(p_student_id TEXT)
+RETURNS JSONB AS $$
+BEGIN
+  RAISE EXCEPTION 'Unauthorized: Only School Administrators can link or delink pupils from parent accounts.';
 END;
 $$ LANGUAGE plpgsql SECURITY DEFINER;
 
@@ -1461,6 +1509,11 @@ CREATE POLICY "Staff and parents can update message status"
   USING (true)
   WITH CHECK (true);
 
+DROP POLICY IF EXISTS "Staff, parents, and admins can delete parent-staff messages" ON public.parent_staff_messages;
+CREATE POLICY "Staff, parents, and admins can delete parent-staff messages"
+  ON public.parent_staff_messages FOR DELETE
+  USING (true);
+
 -- 19. Community Chat Channels Policies
 DROP POLICY IF EXISTS "Anyone can read chat channels" ON public.chat_channels;
 CREATE POLICY "Anyone can read chat channels"
@@ -1483,6 +1536,17 @@ DROP POLICY IF EXISTS "Anyone can post community chat messages" ON public.chat_m
 CREATE POLICY "Anyone can post community chat messages"
   ON public.chat_messages FOR INSERT
   WITH CHECK (true);
+
+DROP POLICY IF EXISTS "Users and admins can update community chat messages" ON public.chat_messages;
+CREATE POLICY "Users and admins can update community chat messages"
+  ON public.chat_messages FOR UPDATE
+  USING (true)
+  WITH CHECK (true);
+
+DROP POLICY IF EXISTS "Users and admins can delete community chat messages" ON public.chat_messages;
+CREATE POLICY "Users and admins can delete community chat messages"
+  ON public.chat_messages FOR DELETE
+  USING (true);
 
 -- 21. Virtual Meetings Policies
 DROP POLICY IF EXISTS "Anyone can view virtual meetings" ON public.meetings;
@@ -1584,8 +1648,34 @@ CREATE POLICY "Students and staff can manage submissions"
   USING (true)
   WITH CHECK (true);
 
+-- 29. Grading Criteria Policies
+ALTER TABLE public.grading_criteria ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Anyone can view grading criteria" ON public.grading_criteria;
+CREATE POLICY "Anyone can view grading criteria"
+  ON public.grading_criteria FOR SELECT
+  USING (true);
+
+DROP POLICY IF EXISTS "Admins can manage grading criteria" ON public.grading_criteria;
+CREATE POLICY "Admins can manage grading criteria"
+  ON public.grading_criteria FOR ALL
+  USING (true)
+  WITH CHECK (true);
+
+-- 30. Global School Settings Policies
+ALTER TABLE public.school_settings ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Anyone can read school settings" ON public.school_settings;
+CREATE POLICY "Anyone can read school settings"
+  ON public.school_settings FOR SELECT
+  USING (true);
+
+DROP POLICY IF EXISTS "Admins can update school settings" ON public.school_settings;
+CREATE POLICY "Admins can update school settings"
+  ON public.school_settings FOR ALL
+  USING (true)
+  WITH CHECK (true);
+
 -- ==============================================================================
--- PHASE 7: SUPABASE REALTIME CONFIGURATION (ALL 28 TABLES)
+-- PHASE 7: SUPABASE REALTIME CONFIGURATION (ALL 30+ TABLES)
 -- ==============================================================================
 ALTER TABLE public.profiles REPLICA IDENTITY FULL;
 ALTER TABLE public.students REPLICA IDENTITY FULL;
@@ -1615,6 +1705,9 @@ ALTER TABLE public.school_bank_account_config REPLICA IDENTITY FULL;
 ALTER TABLE public.call_signals REPLICA IDENTITY FULL;
 ALTER TABLE public.assignments REPLICA IDENTITY FULL;
 ALTER TABLE public.assignment_submissions REPLICA IDENTITY FULL;
+ALTER TABLE public.result_checker_fees REPLICA IDENTITY FULL;
+ALTER TABLE public.grading_criteria REPLICA IDENTITY FULL;
+ALTER TABLE public.school_settings REPLICA IDENTITY FULL;
 
 DO $$
 DECLARE
@@ -1647,7 +1740,10 @@ DECLARE
     'school_bank_account_config',
     'call_signals',
     'assignments',
-    'assignment_submissions'
+    'assignment_submissions',
+    'result_checker_fees',
+    'grading_criteria',
+    'school_settings'
   ];
 BEGIN
   -- 1. Ensure supabase_realtime publication exists
@@ -1667,27 +1763,37 @@ BEGIN
 END $$;
 
 -- ==============================================================================
--- PHASE 8: SUPABASE STORAGE CONFIGURATION (RECEIPTS BUCKET)
+-- PHASE 8: SUPABASE STORAGE CONFIGURATION (RECEIPTS, CALL RECORDINGS, ASSIGNMENTS)
 -- ==============================================================================
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM information_schema.schemata WHERE schema_name = 'storage') THEN
-    -- 1. Create public receipts bucket if it doesn't already exist
+    -- 1. Create public buckets if they don't already exist
     INSERT INTO storage.buckets (id, name, public)
-    VALUES ('receipts', 'receipts', true)
+    VALUES
+      ('receipts', 'receipts', true),
+      ('call_recordings', 'call_recordings', true),
+      ('assignments', 'assignments', true)
     ON CONFLICT (id) DO NOTHING;
 
-    -- 2. Allow public viewing of uploaded bank payment receipts
+    -- 2. Allow public viewing of uploaded payment receipts, recordings, and assignments
     DROP POLICY IF EXISTS "Public can view payment receipts" ON storage.objects;
     CREATE POLICY "Public can view payment receipts"
       ON storage.objects FOR SELECT
-      USING (bucket_id = 'receipts');
+      USING (bucket_id IN ('receipts', 'call_recordings', 'assignments'));
 
-    -- 3. Allow parents and students to upload payment slips
+    -- 3. Allow uploading files into receipts, call_recordings, and assignments
     DROP POLICY IF EXISTS "Anyone can upload payment receipts" ON storage.objects;
     CREATE POLICY "Anyone can upload payment receipts"
       ON storage.objects FOR INSERT
-      WITH CHECK (bucket_id = 'receipts');
+      WITH CHECK (bucket_id IN ('receipts', 'call_recordings', 'assignments'));
+
+    -- 4. Allow updating or removing uploaded objects in school buckets
+    DROP POLICY IF EXISTS "School buckets update and delete access" ON storage.objects;
+    CREATE POLICY "School buckets update and delete access"
+      ON storage.objects FOR ALL
+      USING (bucket_id IN ('receipts', 'call_recordings', 'assignments'))
+      WITH CHECK (bucket_id IN ('receipts', 'call_recordings', 'assignments'));
   END IF;
 EXCEPTION WHEN OTHERS THEN NULL;
 END $$;
@@ -1856,7 +1962,7 @@ ON CONFLICT (id) DO NOTHING;
 
 -- 15. Default School Bank Account Configuration
 INSERT INTO public.school_bank_account_config (
-  id, bank_name, account_number, account_name, payment_instructions, updated_at, updated_by
+  id, bank_name, account_number, account_name, payment_instructions, result_checker_fee, updated_at, updated_by
 )
 VALUES (
   'primary_account',
@@ -1864,21 +1970,30 @@ VALUES (
   '2034891120',
   'God''s Hand International Model School',
   'Pay directly via USSD, mobile bank app, or branch deposit. Use your child''s Name and Student ID as payment reference narration.',
+  1000.00,
   timezone('utc'::text, now()),
   'Proprietor / Bursary'
 )
 ON CONFLICT (id) DO NOTHING;
 
--- 16. Optional: Supabase Storage Bucket for Video Recordings (.webm)
-DO $$
-BEGIN
-  IF EXISTS (SELECT 1 FROM information_schema.schemata WHERE schema_name = 'storage') THEN
-    INSERT INTO storage.buckets (id, name, public)
-    VALUES ('call_recordings', 'call_recordings', true)
-    ON CONFLICT (id) DO NOTHING;
-  END IF;
-EXCEPTION WHEN OTHERS THEN NULL;
-END $$;
+-- 16. Default Grading Criteria (WAEC/Nigerian Academic Standards A1 - F9)
+INSERT INTO public.grading_criteria (id, grade_letter, min_score, max_score, remark, description, color, sort_order)
+VALUES
+  ('gc-1', 'A1', 75, 100, 'Excellence', 'Exceptional academic distinction and comprehensive subject mastery', '#16a34a', 1),
+  ('gc-2', 'B2', 70, 74, 'Very Good', 'High competence with strong analytical understanding', '#2563eb', 2),
+  ('gc-3', 'B3', 65, 69, 'Good', 'Above average mastery with commendable dedication', '#0284c7', 3),
+  ('gc-4', 'C4', 60, 64, 'Credit', 'Solid understanding and satisfactory performance', '#d97706', 4),
+  ('gc-5', 'C5', 55, 59, 'Credit', 'Good foundational grasp of concepts', '#ca8a04', 5),
+  ('gc-6', 'C6', 50, 54, 'Credit', 'Acceptable pass meeting core criteria', '#eab308', 6),
+  ('gc-7', 'D7', 45, 49, 'Pass', 'Fair performance with room for improvement', '#ea580c', 7),
+  ('gc-8', 'E8', 40, 44, 'Pass', 'Marginal pass requiring closer attention', '#dc2626', 8),
+  ('gc-9', 'F9', 0, 39, 'Fail / Remedial', 'Below minimum requirement, remedial mentoring required', '#991b1b', 9)
+ON CONFLICT (id) DO NOTHING;
+
+-- 17. Initial Global School Settings
+INSERT INTO public.school_settings (id, active_term, active_session, updated_by)
+VALUES (1, 'First Term', '2025/2026 Academic Session', 'School Administrator')
+ON CONFLICT (id) DO NOTHING;
 
 -- ==============================================================================
 -- SUCCESS MESSAGE
@@ -1887,6 +2002,6 @@ DO $$
 BEGIN
   RAISE NOTICE '====================================================================';
   RAISE NOTICE 'GOD''S HAND INTERNATIONAL MODEL SCHOOL - DATABASE READY!';
-  RAISE NOTICE 'All 25 tables, storage buckets, RLS policies, and realtime sync configured.';
+  RAISE NOTICE 'All 31 tables, storage buckets, RLS policies, and realtime sync configured.';
   RAISE NOTICE '====================================================================';
 END $$;

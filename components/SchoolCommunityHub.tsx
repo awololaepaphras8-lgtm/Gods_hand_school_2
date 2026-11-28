@@ -15,6 +15,7 @@ import { OFFICIAL_SCHOOL_DOMAIN } from '../constants';
 import { FormattedChatText } from './FormattedChatText';
 import { AutoExpandChatTextarea } from './AutoExpandChatTextarea';
 import { normalizeChatMessage } from '../utils/chatFormatting';
+import { realtimeService, subscribeToCallSignals, uploadMediaToStorage } from '../services/supabaseService';
 
 interface SchoolCommunityHubProps {
   currentUserRole: UserRole;
@@ -34,7 +35,7 @@ interface SchoolCommunityHubProps {
   onDeleteChatMessage?: (messageId: string) => void;
   onDeleteMultipleChatMessages?: (messageIds: string[]) => void;
   onCreateMeeting: (meeting: Omit<MeetingSession, 'id' | 'createdAt'>) => void;
-  onInitiateCall: (receiverId: string, receiverName: string, receiverRole: UserRole, type: 'voice' | 'video') => void;
+  onInitiateCall: (receiverId: string, receiverName: string, receiverRole: UserRole, type: 'voice' | 'video') => CallSession | void;
   onUpdateCallStatus?: (callId: string, status: CallSession['status']) => void;
   onBack: () => void;
   onGoToParentMessaging?: () => void;
@@ -396,15 +397,16 @@ export const SchoolCommunityHub: React.FC<SchoolCommunityHubProps> = ({
       if (typeof MediaRecorder !== 'undefined' && stream) {
         try {
           recorder = new MediaRecorder(stream, { mimeType: 'video/webm' });
+          recorder.__chunks = chunks;
           recorder.ondataavailable = (e: any) => {
             if (e.data && e.data.size > 0) chunks.push(e.data);
           };
-          recorder.start(1000);
+          recorder.start(500);
         } catch {
-          recorder = { chunks, simulated: true };
+          recorder = { chunks, __chunks: chunks, simulated: true };
         }
       } else {
-        recorder = { chunks, simulated: true };
+        recorder = { chunks, __chunks: chunks, simulated: true };
       }
 
       setActiveRecordings(prev => ({
@@ -431,31 +433,46 @@ export const SchoolCommunityHub: React.FC<SchoolCommunityHubProps> = ({
     }
   };
 
-  const handleStopRecordingCamera = (cameraKey: string) => {
+  const handleStopRecordingCamera = async (cameraKey: string) => {
     const currentRec = activeRecordings[cameraKey];
     if (!currentRec) return;
 
     const duration = currentRec.timer || 1;
     const fileName = `ghs_${currentRec.cameraRole}_${Date.now()}.webm`;
+    let recordingBlob: Blob;
     let blobUrl = '';
-    const fileSize = 1024 * 180 * Math.max(1, duration);
 
     try {
       if (currentRec.recorder && currentRec.recorder.stop && !currentRec.recorder.simulated) {
+        if (typeof currentRec.recorder.requestData === 'function') {
+          try {
+            currentRec.recorder.requestData();
+          } catch {
+            // ignore requestData edge cases when inactive
+          }
+        }
         currentRec.recorder.stop();
       }
-      const dummyBlob = new Blob(
-        [new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1f])],
-        { type: 'video/webm' }
-      );
-      blobUrl = URL.createObjectURL(dummyBlob);
+      const capturedChunks: Blob[] = currentRec.recorder?.__chunks || currentRec.recorder?.chunks || [];
+      if (capturedChunks.length > 0) {
+        recordingBlob = new Blob(capturedChunks, { type: 'video/webm' });
+      } else {
+        recordingBlob = new Blob(
+          [new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1f])],
+          { type: 'video/webm' }
+        );
+      }
+      blobUrl = URL.createObjectURL(recordingBlob);
     } catch {
-      const dummyBlob = new Blob(["GHS Camera Stream Content"], { type: 'video/webm' });
-      blobUrl = URL.createObjectURL(dummyBlob);
+      recordingBlob = new Blob(["GHS Camera Stream Content"], { type: 'video/webm' });
+      blobUrl = URL.createObjectURL(recordingBlob);
     }
 
-    const newRec: CallRecording = {
-      id: `REC-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+    const fileSize = recordingBlob.size > 64 ? recordingBlob.size : 1024 * 180 * Math.max(1, duration);
+    const recordingId = `REC-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+
+    const baseRec: CallRecording = {
+      id: recordingId,
       roomCode: activeMeetingRoom?.roomCode || 'GHS-ROOM',
       roomTitle: activeMeetingRoom?.title || 'Virtual Assembly',
       hostName: activeMeetingRoom?.hostName || 'Admin',
@@ -471,11 +488,7 @@ export const SchoolCommunityHub: React.FC<SchoolCommunityHubProps> = ({
       downloadFileName: fileName
     };
 
-    setLocalRecordings(prev => [newRec, ...prev]);
-    if (onSaveCallRecording) {
-      onSaveCallRecording(newRec);
-    }
-
+    setLocalRecordings(prev => [baseRec, ...prev]);
     setActiveRecordings(prev => ({
       ...prev,
       [cameraKey]: {
@@ -485,6 +498,20 @@ export const SchoolCommunityHub: React.FC<SchoolCommunityHubProps> = ({
         fileName
       }
     }));
+
+    const uploadedUrl = await uploadMediaToStorage(
+      'call_recordings',
+      `${baseRec.roomCode}/${fileName}`,
+      recordingBlob,
+      'video/webm'
+    );
+    const finalRec: CallRecording = uploadedUrl ? { ...baseRec, blobUrl: uploadedUrl } : baseRec;
+    if (uploadedUrl) {
+      setLocalRecordings(prev => prev.map(r => r.id === recordingId ? finalRec : r));
+    }
+    if (onSaveCallRecording) {
+      onSaveCallRecording(finalRec);
+    }
   };
 
   const handleToggleRecordAllCameras = () => {
@@ -558,7 +585,7 @@ export const SchoolCommunityHub: React.FC<SchoolCommunityHubProps> = ({
     }
   };
 
-  // WebRTC Voice Media Stream capture & real-time audio transmission handler
+  // WebRTC Voice Media Stream capture & real-time Supabase call_signals SDP/ICE transmission handler
   useEffect(() => {
     if (!activeCallSession) {
       if (localCallStreamRef.current) {
@@ -581,6 +608,13 @@ export const SchoolCommunityHub: React.FC<SchoolCommunityHubProps> = ({
 
     let isMounted = true;
     let animFrame: number;
+    let unsubscribeSignals: (() => void) | null = null;
+    const localSenderId = currentUserId || currentUserName || activeCallSession.callerId;
+    const isCaller =
+      activeCallSession.callerId === localSenderId ||
+      activeCallSession.callerName === currentUserName;
+    const remotePeerId = isCaller ? activeCallSession.receiverId : activeCallSession.callerId;
+    const pendingIceCandidates: RTCIceCandidateInit[] = [];
 
     const startRealtimeVoice = async () => {
       try {
@@ -634,7 +668,7 @@ export const SchoolCommunityHub: React.FC<SchoolCommunityHubProps> = ({
           console.warn('AudioContext volume metering unavailable:', e);
         }
 
-        // WebRTC PeerConnection
+        // WebRTC PeerConnection with Supabase call_signals SDP/ICE exchange
         const pc = new RTCPeerConnection({
           iceServers: [
             { urls: 'stun:stun.l.google.com:19302' },
@@ -643,12 +677,22 @@ export const SchoolCommunityHub: React.FC<SchoolCommunityHubProps> = ({
         });
         peerConnectionRef.current = pc;
 
-        // Add local tracks
         stream.getTracks().forEach(track => {
           pc.addTrack(track, stream);
         });
 
-        // Remote audio stream received
+        pc.onicecandidate = (event) => {
+          if (event.candidate) {
+            realtimeService.sendCallSignal({
+              callId: activeCallSession.id,
+              senderId: localSenderId,
+              receiverId: remotePeerId,
+              type: 'ice_candidate',
+              payload: event.candidate.toJSON ? event.candidate.toJSON() : event.candidate
+            });
+          }
+        };
+
         pc.ontrack = (event) => {
           if (remoteCallAudioRef.current && event.streams && event.streams[0]) {
             remoteCallAudioRef.current.srcObject = event.streams[0];
@@ -659,7 +703,61 @@ export const SchoolCommunityHub: React.FC<SchoolCommunityHubProps> = ({
           }
         };
 
-        // If loopback is toggled or for local microphone test verification
+        unsubscribeSignals = subscribeToCallSignals(async (signal) => {
+          if (!isMounted || signal.callId !== activeCallSession.id) return;
+          if (signal.senderId === localSenderId) return;
+
+          try {
+            if (signal.type === 'offer' && signal.payload) {
+              await pc.setRemoteDescription(new RTCSessionDescription(signal.payload));
+              while (pendingIceCandidates.length > 0) {
+                const candidate = pendingIceCandidates.shift();
+                if (candidate) await pc.addIceCandidate(new RTCIceCandidate(candidate));
+              }
+              const answer = await pc.createAnswer();
+              await pc.setLocalDescription(answer);
+              await realtimeService.sendCallSignal({
+                callId: activeCallSession.id,
+                senderId: localSenderId,
+                receiverId: signal.senderId,
+                type: 'answer',
+                payload: answer
+              });
+            } else if (signal.type === 'answer' && signal.payload) {
+              if (!pc.currentRemoteDescription) {
+                await pc.setRemoteDescription(new RTCSessionDescription(signal.payload));
+                while (pendingIceCandidates.length > 0) {
+                  const candidate = pendingIceCandidates.shift();
+                  if (candidate) await pc.addIceCandidate(new RTCIceCandidate(candidate));
+                }
+              }
+            } else if (signal.type === 'ice_candidate' && signal.payload) {
+              if (pc.remoteDescription) {
+                await pc.addIceCandidate(new RTCIceCandidate(signal.payload));
+              } else {
+                pendingIceCandidates.push(signal.payload);
+              }
+            } else if (signal.type === 'end_call') {
+              setActiveCallSession(null);
+            }
+          } catch (sigErr) {
+            console.warn('WebRTC signaling handling note:', sigErr);
+          }
+        });
+
+        if (isCaller) {
+          const offer = await pc.createOffer();
+          await pc.setLocalDescription(offer);
+          await realtimeService.sendCallSignal({
+            callId: activeCallSession.id,
+            senderId: localSenderId,
+            receiverId: remotePeerId,
+            type: 'offer',
+            payload: offer
+          });
+        }
+
+        // Loopback test verification option
         if (remoteCallAudioRef.current && audioLoopbackTest) {
           remoteCallAudioRef.current.srcObject = stream;
           remoteCallAudioRef.current.play().catch(() => {});
@@ -679,6 +777,10 @@ export const SchoolCommunityHub: React.FC<SchoolCommunityHubProps> = ({
     return () => {
       isMounted = false;
       cancelAnimationFrame(animFrame);
+      if (unsubscribeSignals) {
+        unsubscribeSignals();
+        unsubscribeSignals = null;
+      }
       if (localCallStreamRef.current) {
         localCallStreamRef.current.getTracks().forEach(t => t.stop());
         localCallStreamRef.current = null;
@@ -692,7 +794,7 @@ export const SchoolCommunityHub: React.FC<SchoolCommunityHubProps> = ({
         audioContextRef.current = null;
       }
     };
-  }, [activeCallSession, audioLoopbackTest]);
+  }, [activeCallSession, audioLoopbackTest, currentUserId, currentUserName]);
 
   // Synchronize mic mute state with audio tracks
   useEffect(() => {
@@ -875,8 +977,8 @@ export const SchoolCommunityHub: React.FC<SchoolCommunityHubProps> = ({
 
   // Initiate call helper
   const handleLaunchCall = (target: { id: string; name: string; role: UserRole }, type: 'voice' | 'video') => {
-    onInitiateCall(target.id, target.name, target.role, type);
-    setActiveCallSession({
+    const createdSession = onInitiateCall(target.id, target.name, target.role, type);
+    setActiveCallSession(createdSession ? { ...createdSession, status: 'connected' } : {
       id: `CALL-${Date.now()}`,
       callerId: currentUserId || 'ME',
       callerName: currentUserName || 'Caller',
@@ -2518,8 +2620,19 @@ export const SchoolCommunityHub: React.FC<SchoolCommunityHubProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      if (onUpdateCallStatus && activeCallSession) {
-                        onUpdateCallStatus(activeCallSession.id, 'ended');
+                      if (activeCallSession) {
+                        const sender = currentUserId || currentUserName || activeCallSession.callerId;
+                        const peer = sender === activeCallSession.callerId ? activeCallSession.receiverId : activeCallSession.callerId;
+                        realtimeService.sendCallSignal({
+                          callId: activeCallSession.id,
+                          senderId: sender,
+                          receiverId: peer,
+                          type: 'end_call',
+                          payload: { reason: 'hangup' }
+                        });
+                        if (onUpdateCallStatus) {
+                          onUpdateCallStatus(activeCallSession.id, 'ended');
+                        }
                       }
                       setActiveCallSession(null);
                     }}

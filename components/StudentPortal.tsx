@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { FeeStructure, GradeLevel, FeePayment, PaymentType, SchoolBankAccountConfig } from '../types';
 import { GRADE_GROUPS, DEFAULT_BANK_ACCOUNT_CONFIG, SSS_BASE_CLASSES, SSS_STREAMS, SssStream } from '../constants';
+import { uploadMediaToStorage } from '../services/supabaseService';
 
 interface StudentPortalProps {
   fees: FeeStructure;
@@ -74,7 +75,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
     }
   };
 
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     setUploadError('');
     const file = e.target.files?.[0];
     if (!file) return;
@@ -87,6 +88,13 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
 
     setReceiptFileName(file.name);
     setReceiptFileType(file.type);
+
+    const storagePath = `student-${currentStudentId || 'guest'}/${Date.now()}_${file.name}`;
+    const uploadedUrl = await uploadMediaToStorage('receipts', storagePath, file, file.type);
+    if (uploadedUrl) {
+      setReceiptImage(uploadedUrl);
+      return;
+    }
 
     const reader = new FileReader();
     reader.onload = (uploadEvent) => {

@@ -14,7 +14,7 @@ import {
   ResultPublishRequest,
   ExamTimetable
 } from '../types';
-import { GRADE_GROUPS, DEFAULT_BANK_ACCOUNT_CONFIG } from '../constants';
+import { DEFAULT_BANK_ACCOUNT_CONFIG } from '../constants';
 import { QRCodeSVG } from 'qrcode.react';
 import { StandardReportCard } from './StandardReportCard';
 import { StudentPhotoUploadModal } from './StudentPhotoUploadModal';
@@ -30,8 +30,8 @@ import {
   normalizeTermKey
 } from '../utils/resultFeeService';
 import { downloadQrCodeImage } from '../utils/exportService';
-import { generateSecureTempPassword } from '../utils/authSecurity';
 import { computeClassRankings, computeSubjectRankings, formatOrdinal } from '../utils/ranking';
+import { uploadMediaToStorage } from '../services/supabaseService';
 
 interface ParentDashboardProps {
   parent: ParentAccount;
@@ -43,9 +43,6 @@ interface ParentDashboardProps {
   resultPublishRequests?: ResultPublishRequest[];
   calendar?: string;
   announcements?: Announcement[];
-  onAddExistingChild: (studentId: string) => boolean;
-  onRegisterNewChild: (childData: { name: string; grade: GradeLevel; email?: string; password?: string }) => StudentAccount;
-  onUnlinkChild: (studentId: string) => void;
   onSubmitFeePayment: (payment: Omit<FeePayment, 'id' | 'date'>) => FeePayment;
   onSimulateGateScan: (studentId: string) => void;
   onLogout: () => void;
@@ -69,9 +66,6 @@ export const ParentDashboard: React.FC<ParentDashboardProps> = ({
   resultPublishRequests = [],
   calendar,
   announcements = [],
-  onAddExistingChild,
-  onRegisterNewChild,
-  onUnlinkChild,
   onSubmitFeePayment,
   onSimulateGateScan,
   onLogout,
@@ -91,23 +85,12 @@ export const ParentDashboard: React.FC<ParentDashboardProps> = ({
   const [selectedChildId, setSelectedChildId] = useState<string | null>(null);
 
   // Modals
-  const [showAddChildModal, setShowAddChildModal] = useState(false);
-  const [addChildTab, setAddChildTab] = useState<'link' | 'register'>('link');
+  const [showFamilyPolicyModal, setShowFamilyPolicyModal] = useState(false);
   const [showPaymentModal, setShowPaymentModal] = useState(false);
   const [paymentTargetChild, setPaymentTargetChild] = useState<StudentAccount | null>(null);
   const [showChildQrModal, setShowChildQrModal] = useState(false);
   const [selectedChildForReport, setSelectedChildForReport] = useState<StudentAccount | null>(null);
   const [photoUploadChild, setPhotoUploadChild] = useState<StudentAccount | null>(null);
-
-  // Link Child Form
-  const [linkStudentId, setLinkStudentId] = useState('');
-  const [linkError, setLinkError] = useState('');
-
-  // Register New Child Form
-  const [newChildName, setNewChildName] = useState('');
-  const [newChildGrade, setNewChildGrade] = useState<GradeLevel>('Primary 1');
-  const [newChildEmail, setNewChildEmail] = useState('');
-  const [newChildPassword, setNewChildPassword] = useState('');
 
   // Fee Payment Form
   const [paymentType, setPaymentType] = useState<PaymentType>('full');
@@ -200,43 +183,7 @@ export const ParentDashboard: React.FC<ParentDashboardProps> = ({
     return { isScannedToday, todayRecord, childAttendanceLogs };
   };
 
-  // Handle Link Child submit
-  const handleLinkChildSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    setLinkError('');
-    const trimmedId = linkStudentId.trim();
-    if (!trimmedId) {
-      setLinkError('Please enter the child’s Student or Pupil ID.');
-      return;
-    }
-    const success = onAddExistingChild(trimmedId);
-    if (success) {
-      setShowAddChildModal(false);
-      setLinkStudentId('');
-      setSelectedChildId(trimmedId);
-    } else {
-      setLinkError(`No student found with ID "${trimmedId}", or this child is already linked to your account. Please check the ID on their school slip.`);
-    }
-  };
-
-  // Handle Register New Child submit
-  const handleRegisterChildSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newChildName.trim()) return;
-
-    const emailToUse = newChildEmail.trim() || `${newChildName.trim().toLowerCase().replace(/\s+/g, '.')}.${Date.now().toString().slice(-4)}@Godshand.sch.ng`;
-    const created = onRegisterNewChild({
-      name: newChildName.trim(),
-      grade: newChildGrade,
-      email: emailToUse,
-      password: newChildPassword.trim() || generateSecureTempPassword()
-    });
-
-    setShowAddChildModal(false);
-    setNewChildName('');
-    setNewChildEmail('');
-    setSelectedChildId(created.id);
-  };
+  // Note: Parent-child linking and delinking are strictly Admin-managed for student safety.
 
   // Open Payment Modal for a child
   const handleOpenPayment = (child: StudentAccount) => {
@@ -327,10 +274,11 @@ export const ParentDashboard: React.FC<ParentDashboardProps> = ({
           <div className="flex items-center gap-3 flex-wrap">
             <button
               type="button"
-              onClick={() => setShowAddChildModal(true)}
-              className="min-h-[44px] px-5 py-3 bg-yellow-400 hover:bg-yellow-300 text-blue-900 font-black text-xs uppercase tracking-wider rounded-xl shadow-lg transition-all active:scale-95 flex items-center justify-center gap-2"
+              onClick={() => setShowFamilyPolicyModal(true)}
+              className="min-h-[44px] px-4 py-3 bg-yellow-400/20 hover:bg-yellow-400/30 text-yellow-300 border border-yellow-300/40 font-black text-xs uppercase tracking-wider rounded-xl transition-all flex items-center justify-center gap-2"
             >
-              <span>+ Add Child Account</span>
+              <span>🛡️</span>
+              <span>Admin-Managed Child Links</span>
             </button>
             <button
               type="button"
@@ -376,15 +324,18 @@ export const ParentDashboard: React.FC<ParentDashboardProps> = ({
           <div className="max-w-md mx-auto space-y-2">
             <h3 className="text-xl sm:text-2xl font-serif font-black text-blue-900">No Children Linked Yet</h3>
             <p className="text-slate-500 text-sm font-medium break-words">
-              Link your enrolled student or register a new child to monitor daily gate scans, view live school entry status, and pay term fees.
+              For student safety and privacy, <strong>only the School Administrator</strong> can link or delink pupils to a Parent Account.
+            </p>
+            <p className="text-xs text-blue-900 font-bold bg-blue-50 border border-blue-200 rounded-xl p-3 break-words">
+              Please provide your Parent ID (<code className="font-black">{parent.id}</code>) and your child&apos;s Student ID to the School Office / Proprietor to link your child.
             </p>
           </div>
           <button
             type="button"
-            onClick={() => setShowAddChildModal(true)}
+            onClick={() => setShowFamilyPolicyModal(true)}
             className="min-h-[44px] px-8 py-4 bg-blue-900 hover:bg-blue-800 text-yellow-400 font-black text-xs uppercase tracking-wider rounded-2xl shadow-xl transition-all"
           >
-            + Link or Register First Child
+            🛡️ View Child Linking Policy
           </button>
         </div>
       ) : (
@@ -1325,91 +1276,63 @@ export const ParentDashboard: React.FC<ParentDashboardProps> = ({
         </div>
       )}
 
-      {/* MODAL: ADD / LINK CHILD */}
-      {showAddChildModal && (
+      {/* MODAL: ADMIN-ONLY FAMILY LINKING POLICY */}
+      {showFamilyPolicyModal && (
         <div className="fixed inset-0 z-50 bg-blue-950/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto animate-in fade-in duration-200">
           <div className="max-w-lg w-full max-h-[92vh] overflow-y-auto bg-white rounded-3xl shadow-2xl border-2 border-blue-900">
             <div className="bg-blue-900 text-white p-5 sm:p-6 flex justify-between items-start gap-3">
               <div className="min-w-0">
-                <h3 className="text-lg sm:text-xl font-serif font-black break-words">Add Child to Parent Account</h3>
-                <p className="text-xs text-blue-200 font-medium break-words">Connect an existing student or register a new child</p>
+                <h3 className="text-lg sm:text-xl font-serif font-black break-words">Admin-Only Child Linking</h3>
+                <p className="text-xs text-blue-200 font-medium break-words">Authorized School Safety Policy</p>
               </div>
               <button
                 type="button"
-                onClick={() => setShowAddChildModal(false)}
+                onClick={() => setShowFamilyPolicyModal(false)}
                 className="min-h-[44px] min-w-[44px] flex items-center justify-center text-white hover:text-yellow-400 font-black text-xl rounded-xl hover:bg-white/10 shrink-0"
               >
                 ✕
               </button>
             </div>
 
-            {/* Link Enrolled Student Only */}
-            <div className="p-5 sm:p-6 space-y-6">
-              <div className="p-3.5 bg-blue-50 border border-blue-200 rounded-2xl flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-black uppercase tracking-wider text-blue-900">
-                  Link Enrolled Pupil
-                </span>
-                <span className="text-[10px] font-bold text-slate-500 bg-white px-2.5 py-1 rounded-lg shadow-2xs">
-                  Accounts created by Admin & Class Teacher
-                </span>
+            <div className="p-5 sm:p-6 space-y-5">
+              <div className="p-4 bg-amber-50 border-2 border-amber-200 rounded-2xl text-xs text-amber-950 space-y-2">
+                <p className="font-black flex items-center gap-1.5 text-amber-900 text-sm">
+                  <span>🛡️</span>
+                  <span>Strict Child Protection Rule</span>
+                </p>
+                <p className="leading-relaxed break-words">
+                  Only the <strong>School Administrator (Proprietor)</strong> can link or delink a child from a Parent Account. Parents cannot self-link or remove linked pupils from this dashboard.
+                </p>
               </div>
 
-              {linkError && (
-                <div className="p-3 bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold rounded-xl break-words">
-                  {linkError}
-                </div>
-              )}
+              <div className="p-4 bg-slate-50 border border-slate-200 rounded-2xl text-xs space-y-2">
+                <p className="font-black text-blue-900 uppercase tracking-wider text-[11px]">Need to add or update a linked child?</p>
+                <p className="text-slate-600 leading-relaxed break-words">
+                  Contact the School Office / Proprietor with your Parent ID (<strong className="text-blue-950">{parent.id}</strong>) and your child&apos;s official Student ID. Once linked by Admin, your child will appear here immediately in real time.
+                </p>
+              </div>
 
-              {/* LINK EXISTING STUDENT */}
-              <form onSubmit={handleLinkChildSubmit} className="space-y-4">
-                <div>
-                  <label className="block text-xs font-black text-slate-500 uppercase tracking-wider mb-2">
-                    Pupil / Student ID Number *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={linkStudentId}
-                    onChange={(e) => setLinkStudentId(e.target.value.trim())}
-                    placeholder="e.g. STU-1 or STU-002"
-                    autoComplete="off"
-                    autoCorrect="off"
-                    autoCapitalize="characters"
-                    spellCheck={false}
-                    className="w-full min-h-[44px] px-4 py-3 bg-slate-50 border-2 border-slate-200 rounded-xl font-black text-sm text-blue-950 focus:bg-white focus:border-blue-900 outline-none uppercase placeholder:normal-case placeholder:font-normal"
-                  />
-                </div>
-
-                <div className="p-3.5 bg-amber-50/90 border border-amber-200 rounded-xl text-xs text-amber-950 space-y-1.5">
-                  <p className="font-black flex items-center gap-1 text-amber-900">
-                    <span>🛡️</span>
-                    <span>Official Enrollment Verification</span>
-                  </p>
-                  <p className="text-[11px] leading-relaxed break-words">
-                    Pupil accounts cannot be self-registered. All student accounts are created by the <strong>School Administrator</strong> or your child's assigned <strong>Class Teacher</strong>.
-                  </p>
-                  <p className="text-[11px] font-bold text-blue-900 pt-1 border-t border-amber-200/60 break-words">
-                    🔒 Enter the exact Student ID assigned to your child by their Class Teacher or on their official admission slip.
-                  </p>
-                </div>
-
-                <div className="flex flex-wrap justify-end gap-3 pt-2">
+              <div className="flex flex-wrap justify-end gap-3 pt-1">
+                {onMessageTeacher && (
                   <button
                     type="button"
-                    onClick={() => setShowAddChildModal(false)}
-                    className="min-h-[44px] px-4 py-2.5 text-xs font-bold text-slate-500 hover:text-slate-800 rounded-xl"
+                    onClick={() => {
+                      setShowFamilyPolicyModal(false);
+                      onMessageTeacher();
+                    }}
+                    className="min-h-[44px] px-5 py-2.5 bg-blue-50 hover:bg-blue-100 text-blue-900 font-black text-xs uppercase tracking-wider rounded-xl border border-blue-200"
                   >
-                    Cancel
+                    💬 Message School Office
                   </button>
-                  <button
-                    type="submit"
-                    disabled={!linkStudentId.trim()}
-                    className="min-h-[44px] px-6 py-2.5 bg-blue-900 hover:bg-blue-800 disabled:opacity-50 text-yellow-400 font-black text-xs uppercase tracking-wider rounded-xl shadow-md transition-all"
-                  >
-                    Verify & Link Child
-                  </button>
-                </div>
-              </form>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setShowFamilyPolicyModal(false)}
+                  className="min-h-[44px] px-6 py-2.5 bg-blue-900 hover:bg-blue-800 text-yellow-400 font-black text-xs uppercase tracking-wider rounded-xl shadow-md"
+                >
+                  Understood
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -1635,11 +1558,22 @@ export const ParentDashboard: React.FC<ParentDashboardProps> = ({
                       type="file"
                       accept="image/*,application/pdf"
                       id="parentReceiptFileInput"
-                      onChange={(e) => {
+                      onChange={async (e) => {
                         const file = e.target.files?.[0];
                         if (file) {
+                          if (file.size > 8 * 1024 * 1024) {
+                            setPaymentUploadError('Receipt file size must be under 8MB.');
+                            return;
+                          }
+                          setPaymentUploadError('');
                           setReceiptFileName(file.name);
                           setReceiptFileType(file.type);
+                          const storagePath = `parent-${parent.id}/${Date.now()}_${file.name}`;
+                          const uploadedUrl = await uploadMediaToStorage('receipts', storagePath, file, file.type);
+                          if (uploadedUrl) {
+                            setReceiptImage(uploadedUrl);
+                            return;
+                          }
                           const reader = new FileReader();
                           reader.onload = (loadEvt) => {
                             setReceiptImage(loadEvt.target?.result as string || '');

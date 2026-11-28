@@ -278,6 +278,21 @@ export const getDossierResultFeePayments = (
 };
 
 /**
+ * Returns true only if a real Paystack public key (env VITE_PAYSTACK_PUBLIC_KEY or config key)
+ * is configured; returns false when Paystack registration is pending.
+ */
+export const isPaystackLiveConfigured = (fallbackConfigKey?: string): boolean => {
+  const envKey = import.meta.env.VITE_PAYSTACK_PUBLIC_KEY;
+  if (envKey && typeof envKey === 'string' && /^pk_(live|test)_[a-zA-Z0-9]{10,}/.test(envKey.trim())) {
+    return true;
+  }
+  if (fallbackConfigKey && typeof fallbackConfigKey === 'string' && /^pk_(live|test)_[a-zA-Z0-9]{10,}/.test(fallbackConfigKey.trim())) {
+    return true;
+  }
+  return false;
+};
+
+/**
  * Get active Paystack public key prioritizing VITE_PAYSTACK_PUBLIC_KEY
  */
 export const getPaystackPublicKey = (fallbackConfigKey?: string): string => {
@@ -288,7 +303,7 @@ export const getPaystackPublicKey = (fallbackConfigKey?: string): string => {
   if (fallbackConfigKey && typeof fallbackConfigKey === 'string' && fallbackConfigKey.trim().startsWith('pk_')) {
     return fallbackConfigKey.trim();
   }
-  // Public demonstration test key for immediate sandbox checkout verification
+  // Public demonstration test key for sandbox verification while Paystack registration is pending
   return 'pk_test_godshand_result_access';
 };
 

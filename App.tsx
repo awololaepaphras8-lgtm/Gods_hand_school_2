@@ -364,7 +364,14 @@ const App: React.FC = () => {
             callSessions: (dbState.callSessions && dbState.callSessions.length > 0) ? dbState.callSessions : prev.callSessions,
             adminEvents: (dbState.adminEvents && dbState.adminEvents.length > 0) ? dbState.adminEvents : prev.adminEvents,
             assignments: (dbState.assignments && dbState.assignments.length > 0) ? dbState.assignments : prev.assignments,
-            assignmentSubmissions: (dbState.assignmentSubmissions && dbState.assignmentSubmissions.length > 0) ? dbState.assignmentSubmissions : prev.assignmentSubmissions
+            assignmentSubmissions: (dbState.assignmentSubmissions && dbState.assignmentSubmissions.length > 0) ? dbState.assignmentSubmissions : prev.assignmentSubmissions,
+            activeTerm: dbState.activeTerm || prev.activeTerm,
+            resultPublishRequests: (dbState.resultPublishRequests && dbState.resultPublishRequests.length > 0) ? dbState.resultPublishRequests : prev.resultPublishRequests,
+            timedStaffDelegations: (dbState.timedStaffDelegations && dbState.timedStaffDelegations.length > 0) ? dbState.timedStaffDelegations : prev.timedStaffDelegations,
+            bankAccountConfig: dbState.bankAccountConfig || prev.bankAccountConfig,
+            resultCheckerFees: (dbState.resultCheckerFees && dbState.resultCheckerFees.length > 0) ? dbState.resultCheckerFees : prev.resultCheckerFees,
+            callRecordings: (dbState.callRecordings && dbState.callRecordings.length > 0) ? dbState.callRecordings : prev.callRecordings,
+            gradingCriteria: (dbState.gradingCriteria && dbState.gradingCriteria.length > 0) ? dbState.gradingCriteria : prev.gradingCriteria
           }));
         }
       });
@@ -419,6 +426,7 @@ const App: React.FC = () => {
       stateService.saveState(updated);
       return updated;
     });
+    realtimeService.advanceAcademicTerm(nextTerm);
     alert(`Academic term successfully advanced to ${nextTerm}! All student portals, fee records, and class registers have transitioned to ${nextTerm}.`);
   };
 
@@ -430,6 +438,21 @@ const App: React.FC = () => {
     });
     stateService.updateBankAccountConfig(config);
     realtimeService.updateBankAccountConfig(config);
+    if (config.resultCheckerFee && config.resultCheckerFee > 0) {
+      const currentTerm = state.activeTerm || 'First Term';
+      const termKey = currentTerm.toLowerCase().replace(/\s+/g, '_');
+      realtimeService.updateResultCheckerFee({
+        id: `RCF-${termKey}-2025-2026`,
+        term: currentTerm,
+        session: '2025/2026 Academic Session',
+        feeAmount: config.resultCheckerFee,
+        feeKobo: config.resultCheckerFee * 100,
+        description: `Result checker clearance fee for ${currentTerm}`,
+        isActive: true,
+        updatedAt: new Date().toISOString(),
+        updatedBy: config.updatedBy || currentUser || 'School Administrator'
+      });
+    }
   };
 
   const handleUpdateStudentBalance = (studentId: string, balance: number) => {
@@ -565,8 +588,13 @@ const App: React.FC = () => {
   };
 
   const addResult = (resultData: Omit<StudentResult, 'id' | 'date' | 'teacherName'>) => {
+    const matchedStudent = !resultData.studentId
+      ? state.studentAccounts.find(s => s.name.trim().toLowerCase() === resultData.studentName.trim().toLowerCase())
+      : undefined;
     const newResult: StudentResult = {
       ...resultData,
+      studentId: resultData.studentId || matchedStudent?.id,
+      session: resultData.session || '2025/2026 Academic Session',
       id: 'RES-' + Date.now(),
       date: new Date().toLocaleDateString(),
       teacherName: currentUser || 'Unknown Teacher'
@@ -1086,6 +1114,9 @@ const App: React.FC = () => {
       };
     });
     realtimeService.registerParent(newParent);
+    (newParent.childrenStudentIds || []).forEach(sid => {
+      realtimeService.linkChild(newParent.id, sid, newParent.email);
+    });
   };
 
   const handleAddAssignment = (newAssignment: Assignment) => {
@@ -1177,7 +1208,8 @@ const App: React.FC = () => {
   };
 
   const handleResetAdminKey = (newKey: string) => {
-    setAdminSecurityKeyHash(newKey);
+    const newHash = setAdminSecurityKeyHash(newKey);
+    realtimeService.updateAdminSecurityHash(newHash);
   };
 
   const handleResetTeacherPassword = (username: string, newPass: string): boolean => {
@@ -1292,17 +1324,23 @@ const App: React.FC = () => {
     return true;
   };
 
-  const handleAddExistingChild = (studentId: string): boolean => {
-    const parentToUpdate = currentParentObj;
-    if (!parentToUpdate) return false;
-    const cleanId = studentId.trim();
-    if (!cleanId) return false;
+  const isAuthorizedAdminForParentLinks = (): boolean => {
+    return role === UserRole.ADMIN || Boolean(role === UserRole.TEACHER && activeTeacherDelegation);
+  };
 
-    // Case-insensitive lookup so STU-1, stu-1, or padded strings match cleanly
-    const student = state.studentAccounts.find(s => 
-      s.id.trim().toUpperCase() === cleanId.toUpperCase()
+  // STRICTLY ADMIN-ONLY: Link a pupil to a Parent account
+  const handleAdminLinkChild = (parentId: string, studentId: string): boolean => {
+    if (!isAuthorizedAdminForParentLinks()) {
+      return false;
+    }
+    const cleanStudentId = studentId.trim();
+    if (!parentId || !cleanStudentId) return false;
+
+    const parentToUpdate = (state.parents || []).find(p => p.id === parentId);
+    const student = state.studentAccounts.find(
+      s => s.id.trim().toUpperCase() === cleanStudentId.toUpperCase()
     );
-    if (!student) return false;
+    if (!parentToUpdate || !student) return false;
 
     const currentLinks = parentToUpdate.childrenStudentIds || [];
     if (currentLinks.some(id => id.trim().toUpperCase() === student.id.toUpperCase())) {
@@ -1311,74 +1349,30 @@ const App: React.FC = () => {
 
     setState(prev => ({
       ...prev,
-      parents: (prev.parents || []).map(p => 
-        p.id === parentToUpdate.id 
+      parents: (prev.parents || []).map(p =>
+        p.id === parentToUpdate.id
           ? { ...p, childrenStudentIds: [...(p.childrenStudentIds || []), student.id] }
           : p
       ),
-      studentAccounts: prev.studentAccounts.map(s => 
+      studentAccounts: prev.studentAccounts.map(s =>
         s.id === student.id ? { ...s, parentId: parentToUpdate.id, parentEmail: parentToUpdate.email } : s
       )
     }));
 
-    realtimeService.linkChild(parentToUpdate.id, student.id);
+    realtimeService.linkChild(parentToUpdate.id, student.id, parentToUpdate.email);
     return true;
   };
 
-  const handleRegisterNewChild = (childData: { name: string; grade: GradeLevel; email?: string; password?: string }): StudentAccount => {
-    const newId = generateStudentId(childData.grade, new Date().getFullYear(), state.studentAccounts);
-    const newStudent: StudentAccount = {
-      id: newId,
-      name: childData.name,
-      grade: childData.grade,
-      email: childData.email || `${childData.name.toLowerCase().replace(/\s+/g, '.')}.${Date.now().toString().slice(-4)}@Godshand.sch.ng`,
-      password: childData.password || generateSecureTempPassword(),
-      createdAt: new Date().toISOString(),
-      entryAllowed: true,
-      activeTerm: state.activeTerm || 'First Term',
-      admissionYear: new Date().getFullYear(),
-      parentId: currentParentId || undefined,
-      parentEmail: currentParentObj?.email
-    };
-
-    setState(prev => ({
-      ...prev,
-      studentAccounts: [...prev.studentAccounts, newStudent],
-      parents: currentParentId 
-        ? (prev.parents || []).map(p => 
-            p.id === currentParentId 
-              ? { ...p, childrenStudentIds: [...p.childrenStudentIds, newStudent.id] }
-              : p
-          )
-        : prev.parents
-    }));
-
-    realtimeService.addStudent(newStudent);
-    if (currentParentId) {
-      realtimeService.linkChild(currentParentId, newStudent.id);
-    }
-
-    return newStudent;
-  };
-
-  const handleUnlinkChild = (studentId: string) => {
-    if (!currentParentId) return;
-    setState(prev => ({
-      ...prev,
-      parents: (prev.parents || []).map(p => 
-        p.id === currentParentId 
-          ? { ...p, childrenStudentIds: p.childrenStudentIds.filter(id => id !== studentId) }
-          : p
-      )
-    }));
-  };
-
+  // STRICTLY ADMIN-ONLY: Delink a pupil from a Parent account
   const handleAdminUnlinkChild = (parentId: string, studentId: string) => {
+    if (!isAuthorizedAdminForParentLinks()) {
+      return;
+    }
     setState(prev => ({
       ...prev,
       parents: (prev.parents || []).map(p => 
         p.id === parentId 
-          ? { ...p, childrenStudentIds: p.childrenStudentIds.filter(id => id !== studentId) }
+          ? { ...p, childrenStudentIds: (p.childrenStudentIds || []).filter(id => id !== studentId) }
           : p
       ),
       studentAccounts: prev.studentAccounts.map(s => 
@@ -1498,6 +1492,7 @@ const App: React.FC = () => {
       stateService.saveState(next);
       return next;
     });
+    realtimeService.saveGradingCriteria(newCriteria);
   };
 
   const handleDeclinePayment = (paymentId: string, reason: string) => {
@@ -1745,7 +1740,7 @@ const App: React.FC = () => {
     realtimeService.createMeeting(meeting);
   };
 
-  const handleInitiateCall = (receiverId: string, receiverName: string, receiverRole: UserRole, type: 'voice' | 'video') => {
+  const handleInitiateCall = (receiverId: string, receiverName: string, receiverRole: UserRole, type: 'voice' | 'video'): CallSession => {
     const callerName = currentUser || (role === UserRole.PARENT ? (currentParentObj?.fullName || 'Parent') : 'Caller');
     const session: CallSession = {
       id: 'CALL-' + Date.now(),
@@ -1764,6 +1759,7 @@ const App: React.FC = () => {
       callSessions: [session, ...(prev.callSessions || [])]
     }));
     realtimeService.initiateCall(session);
+    return session;
   };
 
   const handleUpdateCallStatus = (callId: string, status: CallSession['status']) => {
@@ -2008,9 +2004,6 @@ const App: React.FC = () => {
               resultPublishRequests={state.resultPublishRequests || []}
               calendar={state.academicCalendar}
               announcements={state.announcements}
-              onAddExistingChild={handleAddExistingChild}
-              onRegisterNewChild={handleRegisterNewChild}
-              onUnlinkChild={handleUnlinkChild}
               onSubmitFeePayment={handleSubmitParentPayment}
               onSimulateGateScan={handleSimulateGateScan}
               onGoToReceipts={() => {
@@ -2851,6 +2844,7 @@ const App: React.FC = () => {
                 onDuplicateCourse={duplicateCourse}
                 onUpdateCalendar={updateCalendar}
                 onToggleStudentEntry={toggleStudentEntry}
+                onAdminLinkChild={handleAdminLinkChild}
                 onAdminUnlinkChild={handleAdminUnlinkChild}
                 payments={state.payments}
                 resultPublishRequests={state.resultPublishRequests || []}
@@ -2919,6 +2913,7 @@ const App: React.FC = () => {
                 onDuplicateCourse={duplicateCourse}
                 onUpdateCalendar={updateCalendar}
                 onToggleStudentEntry={toggleStudentEntry}
+                onAdminLinkChild={handleAdminLinkChild}
                 onAdminUnlinkChild={handleAdminUnlinkChild}
                 payments={state.payments}
                 resultPublishRequests={state.resultPublishRequests || []}
@@ -3025,6 +3020,7 @@ const App: React.FC = () => {
                 onDuplicateCourse={duplicateCourse}
                 onUpdateCalendar={updateCalendar}
                 onToggleStudentEntry={toggleStudentEntry}
+                onAdminLinkChild={handleAdminLinkChild}
                 onAdminUnlinkChild={handleAdminUnlinkChild}
                 payments={state.payments}
                 resultPublishRequests={state.resultPublishRequests || []}

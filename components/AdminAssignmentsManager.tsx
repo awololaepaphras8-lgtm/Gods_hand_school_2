@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Assignment, AssignmentSubmission, GradeLevel } from '../types';
+import { uploadMediaToStorage } from '../services/supabaseService';
 
 interface AdminAssignmentsManagerProps {
   assignments: Assignment[];
@@ -96,7 +97,7 @@ export const AdminAssignmentsManager: React.FC<AdminAssignmentsManagerProps> = (
   const [searchQuery, setSearchQuery] = useState('');
 
   // File Handler for Documents (PDF, DOCX, TXT)
-  const handleDocumentUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleDocumentUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
@@ -108,6 +109,13 @@ export const AdminAssignmentsManager: React.FC<AdminAssignmentsManagerProps> = (
     setDocName(file.name);
     setDocSizeBytes(file.size);
 
+    const storagePath = `docs/${Date.now()}_${file.name}`;
+    const uploadedUrl = await uploadMediaToStorage('assignments', storagePath, file, file.type);
+    if (uploadedUrl) {
+      setDocUrl(uploadedUrl);
+      return;
+    }
+
     const reader = new FileReader();
     reader.onload = () => {
       setDocUrl(reader.result as string);
@@ -116,7 +124,7 @@ export const AdminAssignmentsManager: React.FC<AdminAssignmentsManagerProps> = (
   };
 
   // File Handler for Pictures (PNG, JPG, WEBP)
-  const handlePictureUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handlePictureUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
@@ -127,6 +135,13 @@ export const AdminAssignmentsManager: React.FC<AdminAssignmentsManagerProps> = (
 
     setPicName(file.name);
     setPicSizeBytes(file.size);
+
+    const storagePath = `images/${Date.now()}_${file.name}`;
+    const uploadedUrl = await uploadMediaToStorage('assignments', storagePath, file, file.type);
+    if (uploadedUrl) {
+      setPicUrl(uploadedUrl);
+      return;
+    }
 
     const reader = new FileReader();
     reader.onload = () => {

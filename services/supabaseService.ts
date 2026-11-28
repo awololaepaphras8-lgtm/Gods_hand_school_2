@@ -25,9 +25,11 @@ import {
   SchoolBankAccountConfig,
   Assignment,
   AssignmentSubmission,
-  ResultCheckerFeeRecord
+  ResultCheckerFeeRecord,
+  GradingCriterion
 } from '../types';
 import { INITIAL_STUDENT_HASH, INITIAL_PARENT_HASH, INITIAL_STAFF_HASH } from '../utils/authSecurity';
+import { hydrateAdminSecurityKeyHash } from '../utils/adminSecurity';
 
 const SUPABASE_URL = (import.meta as any).env?.VITE_SUPABASE_URL || 'https://jzuifdntpxjrmmrpvqfc.supabase.co';
 const SUPABASE_ANON_KEY = (import.meta as any).env?.VITE_SUPABASE_ANON_KEY || 'sb_publishable_aBlhb0SIKKE-uWUx_hL-dw_dfgeCZ1B';
@@ -76,6 +78,65 @@ export const broadcastLocalChange = (payload: { type: string; data: any }) => {
   }
 };
 
+export interface CallSignalPayload {
+  callId: string;
+  senderId: string;
+  receiverId: string;
+  type: 'offer' | 'answer' | 'ice_candidate' | 'mic_status' | 'end_call';
+  payload: any;
+}
+
+const callSignalListeners = new Set<(signal: CallSignalPayload) => void>();
+
+export const emitCallSignal = (signal: CallSignalPayload) => {
+  callSignalListeners.forEach(listener => {
+    try {
+      listener(signal);
+    } catch (err) {
+      console.warn('Call signal listener error:', err);
+    }
+  });
+};
+
+export const subscribeToCallSignals = (
+  listener: (signal: CallSignalPayload) => void
+): (() => void) => {
+  callSignalListeners.add(listener);
+  return () => {
+    callSignalListeners.delete(listener);
+  };
+};
+
+/**
+ * Upload receipt image, assignment attachment, or WebM call recording to Supabase Storage.
+ * Returns the public URL on success, or null if Storage is unavailable/offline.
+ */
+export const uploadMediaToStorage = async (
+  bucket: 'receipts' | 'call_recordings' | 'assignments',
+  filePath: string,
+  fileOrBlob: File | Blob,
+  contentType?: string
+): Promise<string | null> => {
+  if (!supabase) return null;
+  try {
+    const cleanPath = filePath.replace(/^\/+/, '').replace(/[^a-zA-Z0-9._/-]/g, '_');
+    const { data, error } = await supabase.storage
+      .from(bucket)
+      .upload(cleanPath, fileOrBlob, {
+        cacheControl: '3600',
+        upsert: true,
+        contentType: contentType || (fileOrBlob as File).type || undefined
+      });
+    if (error || !data) {
+      return null;
+    }
+    const { data: publicUrlData } = supabase.storage.from(bucket).getPublicUrl(data.path);
+    return publicUrlData?.publicUrl || null;
+  } catch {
+    return null;
+  }
+};
+
 /**
  * Fetch full school dataset from Supabase PostgreSQL tables
  */
@@ -108,7 +169,10 @@ export const fetchSupabaseState = async (): Promise<Partial<AppState> | null> =>
       bankAccountRes,
       assignmentsRes,
       submissionsRes,
-      resultCheckerFeesRes
+      resultCheckerFeesRes,
+      callRecordingsRes,
+      gradingCriteriaRes,
+      schoolSettingsRes
     ] = await Promise.all([
       supabase.from('students').select('*'),
       supabase.from('parents').select('*'),
@@ -134,7 +198,10 @@ export const fetchSupabaseState = async (): Promise<Partial<AppState> | null> =>
       supabase.from('school_bank_account_config').select('*').limit(1).maybeSingle(),
       supabase.from('assignments').select('*').order('created_at', { ascending: false }),
       supabase.from('assignment_submissions').select('*').order('submitted_at', { ascending: false }),
-      supabase.from('result_checker_fees').select('*').order('created_at', { ascending: true })
+      supabase.from('result_checker_fees').select('*').order('created_at', { ascending: true }),
+      supabase.from('call_recordings').select('*').order('created_at', { ascending: false }),
+      supabase.from('grading_criteria').select('*').order('sort_order', { ascending: true }),
+      supabase.from('school_settings').select('*').eq('id', 1).maybeSingle()
     ]);
 
     const partial: Partial<AppState> = {
@@ -157,6 +224,7 @@ export const fetchSupabaseState = async (): Promise<Partial<AppState> | null> =>
       meetings: [],
       callSessions: [],
       adminEvents: [],
+      callRecordings: [],
       assignments: [],
       assignmentSubmissions: []
     };
@@ -227,6 +295,11 @@ export const fetchSupabaseState = async (): Promise<Partial<AppState> | null> =>
         studentId: pay.student_id,
         studentName: pay.student_name,
         amount: Number(pay.amount),
+        amountPaid: pay.amount_paid != null ? Number(pay.amount_paid) : Number(pay.amount),
+        amountRemaining: pay.amount_remaining != null ? Number(pay.amount_remaining) : undefined,
+        totalExpected: pay.total_expected != null ? Number(pay.total_expected) : undefined,
+        term: pay.term || undefined,
+        session: pay.session || undefined,
         grade: pay.grade,
         type: pay.type,
         date: pay.date,
@@ -260,6 +333,7 @@ export const fetchSupabaseState = async (): Promise<Partial<AppState> | null> =>
     if (resultsRes.data && resultsRes.data.length > 0) {
       partial.results = resultsRes.data.map((r: any): StudentResult => ({
         id: r.id,
+        studentId: r.student_id || undefined,
         studentName: r.student_name,
         grade: r.grade,
         subject: r.subject,
@@ -269,6 +343,7 @@ export const fetchSupabaseState = async (): Promise<Partial<AppState> | null> =>
         position: r.position,
         published: r.published ?? true,
         term: r.term,
+        session: r.academic_year || undefined,
         teacherName: r.teacher_name,
         date: r.date
       }));
@@ -511,6 +586,7 @@ export const fetchSupabaseState = async (): Promise<Partial<AppState> | null> =>
         accountNumber: b.account_number,
         accountName: b.account_name,
         paymentInstructions: b.payment_instructions,
+        resultCheckerFee: b.result_checker_fee != null ? Number(b.result_checker_fee) : undefined,
         updatedAt: b.updated_at,
         updatedBy: b.updated_by
       };
@@ -577,6 +653,50 @@ export const fetchSupabaseState = async (): Promise<Partial<AppState> | null> =>
         updatedAt: rcf.updated_at,
         updatedBy: rcf.updated_by || 'School Administrator'
       }));
+    }
+
+    // 25. Call Recordings
+    if (callRecordingsRes && callRecordingsRes.data && callRecordingsRes.data.length > 0) {
+      partial.callRecordings = callRecordingsRes.data.map((rec: any): CallRecording => ({
+        id: rec.id,
+        roomCode: rec.room_code,
+        roomTitle: rec.room_title,
+        hostName: rec.host_name,
+        cameraRole: rec.camera_role,
+        cameraLabel: rec.camera_label,
+        recordedByName: rec.recorded_by_name,
+        recordedByRole: rec.recorded_by_role || 'ADMIN',
+        durationSeconds: Number(rec.duration_seconds || 0),
+        blobUrl: rec.blob_url || undefined,
+        fileSizeBytes: Number(rec.file_size_bytes || 0),
+        mimeType: rec.mime_type || 'video/webm',
+        downloadFileName: rec.download_file_name || undefined,
+        createdAt: rec.created_at || new Date().toISOString()
+      }));
+    }
+
+    // 26. Grading Criteria
+    if (gradingCriteriaRes && gradingCriteriaRes.data && gradingCriteriaRes.data.length > 0) {
+      partial.gradingCriteria = gradingCriteriaRes.data.map((gc: any): GradingCriterion => ({
+        id: gc.id,
+        gradeLetter: gc.grade_letter,
+        minScore: Number(gc.min_score),
+        maxScore: Number(gc.max_score),
+        remark: gc.remark,
+        description: gc.description || undefined,
+        color: gc.color || '#16a34a'
+      }));
+    }
+
+    // 27. Global School Settings (active_term + synced admin_security_hash)
+    if (schoolSettingsRes && schoolSettingsRes.data) {
+      const ss = schoolSettingsRes.data;
+      if (ss.active_term === 'First Term' || ss.active_term === 'Second Term' || ss.active_term === 'Third Term') {
+        partial.activeTerm = ss.active_term;
+      }
+      if (ss.admin_security_hash) {
+        hydrateAdminSecurityKeyHash(ss.admin_security_hash);
+      }
     }
 
     return partial;
@@ -1106,6 +1226,21 @@ export const setupRealtimeSync = (
         }
         break;
 
+      case 'GRADING_CRITERIA_SAVED':
+        if (Array.isArray(data)) {
+          onStateUpdate(prev => ({
+            ...prev,
+            gradingCriteria: data
+          }));
+        }
+        break;
+
+      case 'CALL_SIGNAL_RECEIVED':
+        if (data && data.callId) {
+          emitCallSignal(data as CallSignalPayload);
+        }
+        break;
+
       case 'FULL_STATE_REFRESH':
         if (data.state) {
           onStateUpdate(() => data.state);
@@ -1137,6 +1272,11 @@ export const setupRealtimeSync = (
                 studentId: newRecord.student_id,
                 studentName: newRecord.student_name,
                 amount: Number(newRecord.amount),
+                amountPaid: newRecord.amount_paid != null ? Number(newRecord.amount_paid) : Number(newRecord.amount),
+                amountRemaining: newRecord.amount_remaining != null ? Number(newRecord.amount_remaining) : undefined,
+                totalExpected: newRecord.total_expected != null ? Number(newRecord.total_expected) : undefined,
+                term: newRecord.term || undefined,
+                session: newRecord.session || undefined,
                 grade: newRecord.grade,
                 type: newRecord.type,
                 date: newRecord.date,
@@ -1215,7 +1355,14 @@ export const setupRealtimeSync = (
                 parentEmail: newRecord.parent_email,
                 parentId: newRecord.parent_id,
                 balance: newRecord.balance !== null && newRecord.balance !== undefined ? Number(newRecord.balance) : undefined,
-                photo: newRecord.photo || undefined
+                photo: newRecord.photo || undefined,
+                gender: newRecord.gender || undefined,
+                nin: newRecord.nin || undefined,
+                dateOfBirth: newRecord.date_of_birth || undefined,
+                bloodGroup: newRecord.blood_group || undefined,
+                emergencyContact: newRecord.emergency_contact || undefined,
+                phone: newRecord.phone || undefined,
+                createdBy: newRecord.created_by || undefined
               };
               onStateUpdate(prev => {
                 const exists = prev.studentAccounts.some(s => s.id === mapped.id);
@@ -1319,6 +1466,7 @@ export const setupRealtimeSync = (
             if (eventType === 'INSERT' || eventType === 'UPDATE') {
               const mapped: StudentResult = {
                 id: newRecord.id,
+                studentId: newRecord.student_id || undefined,
                 studentName: newRecord.student_name,
                 grade: newRecord.grade,
                 subject: newRecord.subject,
@@ -1328,6 +1476,7 @@ export const setupRealtimeSync = (
                 position: newRecord.position,
                 published: newRecord.published ?? true,
                 term: newRecord.term,
+                session: newRecord.academic_year || undefined,
                 teacherName: newRecord.teacher_name,
                 date: newRecord.date
               };
@@ -1352,6 +1501,7 @@ export const setupRealtimeSync = (
                 createdAt: newRecord.created_at || new Date().toISOString(),
                 assignmentRole: newRecord.assignment_role || (newRecord.assigned_subjects && newRecord.assigned_subjects.length > 0 && (!newRecord.assigned_grades || newRecord.assigned_grades.length === 0) ? 'subject_teacher' : (newRecord.assigned_subjects && newRecord.assigned_subjects.length > 0 && newRecord.assigned_grades && newRecord.assigned_grades.length > 0 ? 'both' : 'class_teacher')),
                 assignedGrades: newRecord.assigned_grades || [],
+                classTeacherGrade: newRecord.class_teacher_grade || undefined,
                 assignedSubjects: newRecord.assigned_subjects || [],
                 assignedCourses: newRecord.assigned_courses || [],
                 allowedPages: newRecord.allowed_pages,
@@ -1809,6 +1959,7 @@ export const setupRealtimeSync = (
                   accountNumber: newRecord.account_number,
                   accountName: newRecord.account_name,
                   paymentInstructions: newRecord.payment_instructions,
+                  resultCheckerFee: newRecord.result_checker_fee != null ? Number(newRecord.result_checker_fee) : prev.bankAccountConfig?.resultCheckerFee,
                   updatedAt: newRecord.updated_at,
                   updatedBy: newRecord.updated_by
                 }
@@ -1927,6 +2078,61 @@ export const setupRealtimeSync = (
             }
             break;
 
+          case 'grading_criteria':
+            if (eventType === 'INSERT' || eventType === 'UPDATE') {
+              const mappedGc: GradingCriterion = {
+                id: newRecord.id,
+                gradeLetter: newRecord.grade_letter,
+                minScore: Number(newRecord.min_score),
+                maxScore: Number(newRecord.max_score),
+                remark: newRecord.remark,
+                description: newRecord.description || undefined,
+                color: newRecord.color || '#16a34a'
+              };
+              onStateUpdate(prev => {
+                const list = prev.gradingCriteria || [];
+                const exists = list.some(g => g.id === mappedGc.id);
+                const nextList = exists
+                  ? list.map(g => g.id === mappedGc.id ? mappedGc : g)
+                  : [...list, mappedGc];
+                nextList.sort((a, b) => b.minScore - a.minScore);
+                return { ...prev, gradingCriteria: nextList };
+              });
+            } else if (eventType === 'DELETE' && oldRecord.id) {
+              onStateUpdate(prev => ({
+                ...prev,
+                gradingCriteria: (prev.gradingCriteria || []).filter(g => g.id !== oldRecord.id)
+              }));
+            }
+            break;
+
+          case 'school_settings':
+            if ((eventType === 'INSERT' || eventType === 'UPDATE') && newRecord) {
+              if (newRecord.admin_security_hash) {
+                hydrateAdminSecurityKeyHash(newRecord.admin_security_hash);
+              }
+              if (newRecord.active_term) {
+                onStateUpdate(prev => ({
+                  ...prev,
+                  activeTerm: newRecord.active_term,
+                  studentAccounts: prev.studentAccounts.map(s => ({ ...s, activeTerm: newRecord.active_term }))
+                }));
+              }
+            }
+            break;
+
+          case 'call_signals':
+            if (eventType === 'INSERT' && newRecord && newRecord.call_id) {
+              emitCallSignal({
+                callId: newRecord.call_id,
+                senderId: newRecord.sender_id,
+                receiverId: newRecord.receiver_id,
+                type: newRecord.type,
+                payload: newRecord.signal_data
+              });
+            }
+            break;
+
           default:
             break;
         }
@@ -1963,6 +2169,11 @@ export const realtimeService = {
           student_id: payment.studentId,
           student_name: payment.studentName,
           amount: payment.amount,
+          amount_paid: payment.amountPaid ?? payment.amount,
+          amount_remaining: payment.amountRemaining ?? null,
+          total_expected: payment.totalExpected ?? null,
+          term: payment.term || 'First Term',
+          session: payment.session || '2025/2026 Academic Session',
           grade: payment.grade,
           type: payment.type,
           date: payment.date,
@@ -2095,6 +2306,7 @@ export const realtimeService = {
       try {
         await supabase.from('student_results').upsert({
           id: result.id,
+          student_id: result.studentId || null,
           student_name: result.studentName,
           grade: result.grade,
           subject: result.subject,
@@ -2104,6 +2316,7 @@ export const realtimeService = {
           position: result.position,
           published: result.published ?? true,
           term: result.term,
+          academic_year: result.session || '2025/2026 Academic Session',
           teacher_name: result.teacherName,
           date: result.date
         });
@@ -2121,6 +2334,7 @@ export const realtimeService = {
       try {
         await supabase.from('student_results').upsert({
           id: result.id,
+          student_id: result.studentId || null,
           student_name: result.studentName,
           grade: result.grade,
           subject: result.subject,
@@ -2130,6 +2344,7 @@ export const realtimeService = {
           position: result.position,
           published: result.published ?? true,
           term: result.term,
+          academic_year: result.session || '2025/2026 Academic Session',
           teacher_name: result.teacherName,
           date: result.date
         });
@@ -2152,8 +2367,8 @@ export const realtimeService = {
     }
   },
 
-  // Link child permanently
-  linkChild: async (parentId: string, studentId: string) => {
+  // Link child (Admin-only authority)
+  linkChild: async (parentId: string, studentId: string, parentEmail?: string) => {
     broadcastLocalChange({ type: 'CHILD_LINKED', data: { parentId, studentId } });
 
     if (supabase) {
@@ -2161,14 +2376,16 @@ export const realtimeService = {
         await supabase.from('parent_student_links').upsert({
           parent_id: parentId,
           student_id: studentId,
-          linked_by: 'parent',
+          linked_by: 'admin',
           is_active: true
-        });
+        }, { onConflict: 'parent_id,student_id' });
 
         // Also update parent_id on the students record for two-way synchronization
+        const studentUpdate: any = { parent_id: parentId, updated_at: new Date().toISOString() };
+        if (parentEmail) studentUpdate.parent_email = parentEmail;
         await supabase
           .from('students')
-          .update({ parent_id: parentId })
+          .update(studentUpdate)
           .eq('id', studentId);
       } catch (err) {
         console.error('Supabase link child failed:', err);
@@ -2321,6 +2538,7 @@ export const realtimeService = {
           account_number: config.accountNumber,
           account_name: config.accountName,
           payment_instructions: config.paymentInstructions || null,
+          result_checker_fee: config.resultCheckerFee ?? 1000,
           updated_at: config.updatedAt || new Date().toISOString(),
           updated_by: config.updatedBy || 'School Administrator'
         });
@@ -3060,6 +3278,12 @@ export const realtimeService = {
 
     if (supabase) {
       try {
+        await supabase.from('school_settings').upsert({
+          id: 1,
+          active_term: newTerm,
+          updated_at: new Date().toISOString(),
+          updated_by: 'Proprietor (Admin)'
+        });
         await supabase.from('admin_realtime_events').insert({
           id: 'EVT-' + Date.now(),
           action: 'ACADEMIC_TERM_ADVANCED',
@@ -3067,12 +3291,66 @@ export const realtimeService = {
           performed_by: 'Proprietor (Admin)',
           timestamp: new Date().toISOString()
         });
-        await supabase.from('student_accounts').update({ active_term: newTerm }).neq('id', 'NONE');
+        await supabase.from('students').update({ active_term: newTerm, updated_at: new Date().toISOString() }).neq('id', 'NONE');
       } catch (err) {
         console.error('Supabase advanceAcademicTerm failed:', err);
       }
     }
   },
+
+  // Persist grading criteria to Supabase
+  saveGradingCriteria: async (criteria: GradingCriterion[]) => {
+    broadcastLocalChange({ type: 'GRADING_CRITERIA_SAVED', data: criteria });
+
+    if (supabase) {
+      try {
+        const now = new Date().toISOString();
+        const rows = criteria.map((c, idx) => ({
+          id: c.id,
+          grade_letter: c.gradeLetter,
+          min_score: c.minScore,
+          max_score: c.maxScore,
+          remark: c.remark,
+          description: c.description || null,
+          color: c.color || '#16a34a',
+          sort_order: idx + 1,
+          updated_at: now
+        }));
+        if (rows.length > 0) {
+          await supabase.from('grading_criteria').upsert(rows);
+        }
+        const activeIds = new Set(criteria.map(c => c.id));
+        const { data: existing } = await supabase.from('grading_criteria').select('id');
+        if (existing) {
+          const toDelete = existing.filter((row: any) => !activeIds.has(row.id)).map((row: any) => row.id);
+          if (toDelete.length > 0) {
+            await supabase.from('grading_criteria').delete().in('id', toDelete);
+          }
+        }
+      } catch (err) {
+        console.error('Supabase saveGradingCriteria failed:', err);
+      }
+    }
+  },
+
+  // Persist proprietor SHA-256 admin key hash across devices
+  updateAdminSecurityHash: async (hash: string) => {
+    if (supabase && hash) {
+      try {
+        await supabase.from('school_settings').upsert({
+          id: 1,
+          admin_security_hash: hash,
+          updated_at: new Date().toISOString(),
+          updated_by: 'Proprietor (Key Reset)'
+        });
+      } catch (err) {
+        console.error('Supabase updateAdminSecurityHash failed:', err);
+      }
+    }
+  },
+
+  // Upload media helper exposed through realtimeService
+  uploadMediaToStorage,
 
   // Save or update participant call recording
   saveCallRecording: async (recording: CallRecording) => {

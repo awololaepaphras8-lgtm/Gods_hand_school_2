@@ -4,6 +4,7 @@ import {
   RESULT_FEE_AMOUNT_NAIRA, 
   RESULT_FEE_AMOUNT_KOBO, 
   getPaystackPublicKey,
+  isPaystackLiveConfigured,
   buildResultFeePaymentPayload,
   VACATION_HARD_COPY_ASSURANCE_NOTE
 } from '../utils/resultFeeService';
@@ -49,6 +50,7 @@ export const PaystackResultFeeModal: React.FC<PaystackResultFeeModalProps> = ({
   const finalFeeKobo = finalFeeAmount * 100;
 
   const publicKey = getPaystackPublicKey(fallbackPublicKey);
+  const paystackLiveConfigured = isPaystackLiveConfigured(fallbackPublicKey);
   const txReference = `PSK-RES-${student.id.replace(/[^a-zA-Z0-9]/g, '')}-${Date.now()}`;
 
   const paystackConfig = {
@@ -126,7 +128,7 @@ export const PaystackResultFeeModal: React.FC<PaystackResultFeeModalProps> = ({
                 Terminal Result Fee Clearance
               </h3>
               <p className="text-xs text-slate-500 font-bold break-words">
-                God's Hand Int'l Model School • Paystack Gateway
+                God's Hand Int'l Model School • {paystackLiveConfigured ? 'Paystack Gateway Active' : 'Bank Transfer / Sandbox Evaluation'}
               </p>
             </div>
           </div>
@@ -141,6 +143,19 @@ export const PaystackResultFeeModal: React.FC<PaystackResultFeeModalProps> = ({
             ✕
           </button>
         </div>
+
+        {/* Pending Paystack Registration Notice (Optional Key Mode) */}
+        {!paystackLiveConfigured && (
+          <div className="p-3.5 bg-blue-50 border-2 border-blue-200 rounded-2xl text-xs text-blue-950 space-y-1">
+            <p className="font-black text-blue-900 flex items-center gap-1.5">
+              <span>🏦</span>
+              <span>Online Card Gateway Pending Registration</span>
+            </p>
+            <p className="text-[11px] leading-relaxed break-words text-slate-700">
+              Live Paystack online card checkout will activate once school Paystack registration is completed. For now, pay via <strong>School Bank Transfer</strong> (Bursary approval) or use <strong>Instant Clearance Test Mode</strong> below.
+            </p>
+          </div>
+        )}
 
         {/* Student & Term Identification Card */}
         <div className="p-4 bg-gradient-to-br from-blue-50 to-indigo-50/60 border-2 border-blue-100 rounded-2xl space-y-2.5">
@@ -189,7 +204,11 @@ export const PaystackResultFeeModal: React.FC<PaystackResultFeeModalProps> = ({
 
           <div className="flex items-start sm:items-center gap-2 text-[11px] text-emerald-400 font-black pt-1">
             <span className="shrink-0">🔒</span>
-            <span className="break-words">Secured via Paystack: Debit Card, Bank Transfer, USSD & OPay</span>
+            <span className="break-words">
+              {paystackLiveConfigured
+                ? 'Secured via Paystack: Debit Card, Bank Transfer, USSD & OPay'
+                : 'School Bank Transfer & Bursary Clearance Supported'}
+            </span>
           </div>
         </div>
 
@@ -210,7 +229,7 @@ export const PaystackResultFeeModal: React.FC<PaystackResultFeeModalProps> = ({
         <div className="space-y-3">
           <div>
             <label className="block text-[11px] font-black text-slate-600 uppercase tracking-wider mb-1 break-words">
-              Payer Email (For Official Paystack Transaction Receipt)
+              Payer Email (For Official Transaction Receipt)
             </label>
             <input
               type="email"
@@ -237,26 +256,30 @@ export const PaystackResultFeeModal: React.FC<PaystackResultFeeModalProps> = ({
 
         {/* Actions & Buttons */}
         <div className="space-y-3 pt-2">
-          {/* React-Paystack PaystackButton */}
-          <PaystackButton
-            {...paystackConfig}
-            text={isProcessing ? "Verifying Paystack Payment..." : `⚡ Pay ₦${finalFeeAmount.toLocaleString()} with Paystack`}
-            onSuccess={handlePaystackSuccess}
-            onClose={() => setIsProcessing(false)}
-            disabled={isProcessing}
-            className="w-full min-h-[48px] py-3.5 px-4 bg-emerald-600 hover:bg-emerald-500 text-white rounded-2xl font-black text-xs sm:text-sm uppercase tracking-wider shadow-xl transition-all flex items-center justify-center gap-2 cursor-pointer active:scale-95 disabled:opacity-50"
-          />
+          {/* Render Paystack checkout button only when a real key is configured */}
+          {paystackLiveConfigured && (
+            <PaystackButton
+              {...paystackConfig}
+              text={isProcessing ? "Verifying Paystack Payment..." : `⚡ Pay ₦${finalFeeAmount.toLocaleString()} with Paystack`}
+              onSuccess={handlePaystackSuccess}
+              onClose={() => setIsProcessing(false)}
+              disabled={isProcessing}
+              className="w-full min-h-[48px] py-3.5 px-4 bg-emerald-600 hover:bg-emerald-500 text-white rounded-2xl font-black text-xs sm:text-sm uppercase tracking-wider shadow-xl transition-all flex items-center justify-center gap-2 cursor-pointer active:scale-95 disabled:opacity-50"
+            />
+          )}
 
-          {/* Fallback Simulation Button for sandbox / offline testing */}
+          {/* Instant Clearance / Sandbox Verification Button */}
           <button
             type="button"
             onClick={handleSimulateInstantPayment}
             disabled={isProcessing}
             className="w-full min-h-[44px] py-3 px-4 bg-blue-900 hover:bg-blue-800 text-yellow-400 rounded-2xl font-black text-xs uppercase tracking-wider shadow transition-all flex items-center justify-center gap-2 cursor-pointer active:scale-95"
-            title="Instant authorization for testing & evaluation"
+            title="Instant authorization while Paystack registration is pending"
           >
             <span>✓</span>
-            <span className="break-words whitespace-normal">Instant Clearance Test Mode (Record Payment & Unlock)</span>
+            <span className="break-words whitespace-normal">
+              {paystackLiveConfigured ? 'Instant Clearance Test Mode (Record Payment & Unlock)' : 'Sandbox / Direct Verification Clearance (Unlock)'}
+            </span>
           </button>
 
           <button

@@ -161,3 +161,16 @@ export function setAdminSecurityKeyHash(newPlaintextKey: string): string {
   }
   return newHash;
 }
+
+/**
+ * Hydrates a remote SHA-256 admin security hash synced from Supabase school_settings
+ * so password resets made by the proprietor propagate across devices in real time.
+ */
+export function hydrateAdminSecurityKeyHash(remoteHash?: string | null): void {
+  if (!remoteHash || typeof remoteHash !== 'string' || !/^[a-f0-9]{64}$/i.test(remoteHash.trim())) {
+    return;
+  }
+  if (typeof window !== 'undefined') {
+    localStorage.setItem(ADMIN_HASH_STORAGE_KEY, remoteHash.trim().toLowerCase());
+  }
+}

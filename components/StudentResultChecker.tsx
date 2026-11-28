@@ -24,11 +24,13 @@ import {
   normalizeSessionKey,
   doesResultBelongToStudent,
   getBroadcastStatusForDossier,
-  getDossierResultFeePayments
+  getDossierResultFeePayments,
+  isPaystackLiveConfigured
 } from '../utils/resultFeeService';
 import { PaystackResultFeeModal } from './PaystackResultFeeModal';
 import { PaystackButton } from 'react-paystack';
 import { OFFICIAL_SCHOOL_DOMAIN } from '../constants';
+import { uploadMediaToStorage } from '../services/supabaseService';
 
 interface StudentResultCheckerProps {
   students: StudentAccount[];
@@ -304,6 +306,7 @@ export const StudentResultChecker: React.FC<StudentResultCheckerProps> = ({
 
   // Paystack checkout configuration
   const paystackKey = getPaystackPublicKey(bankAccountConfig?.paystackPublicKey);
+  const paystackLiveConfigured = isPaystackLiveConfigured(bankAccountConfig?.paystackPublicKey);
   const inlineTxRef = activeChild
     ? `PSK-PAR-${activeChild.id.replace(/[^a-zA-Z0-9]/g, '')}-${Date.now()}`
     : `PSK-${Date.now()}`;
@@ -337,7 +340,7 @@ export const StudentResultChecker: React.FC<StudentResultCheckerProps> = ({
     setShowPaystackModal(false);
   };
 
-  // Manual Bank Receipt Upload handlers
+  // Manual Bank Receipt Upload handlers (uploads to Supabase Storage with Data URL fallback)
   const handleReceiptUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     setUploadError('');
     const file = e.target.files?.[0];
@@ -346,14 +349,20 @@ export const StudentResultChecker: React.FC<StudentResultCheckerProps> = ({
       setUploadError('Please select a valid picture file (JPEG, PNG, WEBP).');
       return;
     }
-    if (file.size > 5 * 1024 * 1024) {
-      setUploadError('Image size exceeds 5MB limit. Please upload a smaller image.');
+    if (file.size > 8 * 1024 * 1024) {
+      setUploadError('Image size exceeds 8MB limit. Please upload a smaller image.');
       return;
     }
     setFileName(file.name);
     const reader = new FileReader();
-    reader.onload = event => {
-      setReceiptImage((event.target?.result as string) || '');
+    reader.onload = async event => {
+      const dataUrl = (event.target?.result as string) || '';
+      setReceiptImage(dataUrl);
+      const storagePath = `result-fees/${activeChild?.id || 'student'}_${Date.now()}_${file.name}`;
+      const uploadedUrl = await uploadMediaToStorage('receipts', storagePath, file, file.type);
+      if (uploadedUrl) {
+        setReceiptImage(uploadedUrl);
+      }
     };
     reader.onerror = () => {
       setUploadError('Failed to read image file. Please try again.');
@@ -889,26 +898,37 @@ export const StudentResultChecker: React.FC<StudentResultCheckerProps> = ({
 
                     <div className="flex flex-col sm:flex-row gap-3 pt-2">
                       <div className="flex-1">
-                        <PaystackButton
-                          {...inlinePaystackConfig}
-                          text={`⚡ Pay ₦${currentResultFee.toLocaleString()} with Paystack (Instant Unlock)`}
-                          onSuccess={(res: any) => {
-                            const ref = res?.reference || inlineTxRef;
-                            const payload = buildResultFeePaymentPayload(
-                              activeChild,
-                              activeDossier.term,
-                              activeDossier.session,
-                              ref,
-                              currentParent.fullName,
-                              parentEmailForPaystack,
-                              currentResultFee,
-                              activeDossier.grade
-                            );
-                            handlePaystackPaymentSuccess(payload);
-                          }}
-                          onClose={() => {}}
-                          className="w-full min-h-[48px] py-3.5 px-5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-2xl font-black text-xs uppercase tracking-wider shadow-lg transition-all flex items-center justify-center gap-2 cursor-pointer active:scale-95 text-center break-words whitespace-normal"
-                        />
+                        {paystackLiveConfigured ? (
+                          <PaystackButton
+                            {...inlinePaystackConfig}
+                            text={`⚡ Pay ₦${currentResultFee.toLocaleString()} with Paystack (Instant Unlock)`}
+                            onSuccess={(res: any) => {
+                              const ref = res?.reference || inlineTxRef;
+                              const payload = buildResultFeePaymentPayload(
+                                activeChild,
+                                activeDossier.term,
+                                activeDossier.session,
+                                ref,
+                                currentParent.fullName,
+                                parentEmailForPaystack,
+                                currentResultFee,
+                                activeDossier.grade
+                              );
+                              handlePaystackPaymentSuccess(payload);
+                            }}
+                            onClose={() => {}}
+                            className="w-full min-h-[48px] py-3.5 px-5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-2xl font-black text-xs uppercase tracking-wider shadow-lg transition-all flex items-center justify-center gap-2 cursor-pointer active:scale-95 text-center break-words whitespace-normal"
+                          />
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setShowManualUploadForm(true)}
+                            className="w-full min-h-[48px] py-3.5 px-5 bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/50 text-amber-200 rounded-2xl font-black text-xs uppercase tracking-wider shadow-lg transition-all flex items-center justify-center gap-2 cursor-pointer active:scale-95 text-center break-words whitespace-normal"
+                          >
+                            <span>🏦</span>
+                            <span>Online Card Gateway Pending Registration — Upload Bank Transfer Receipt</span>
+                          </button>
+                        )}
                       </div>
 
                       <button
