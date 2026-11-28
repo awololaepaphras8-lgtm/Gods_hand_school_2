@@ -1,6 +1,6 @@
 
 import React, { useState, useEffect } from 'react';
-import { FeeStructure, StudentApplication, Announcement, TeacherAccount, TeacherAssignmentRole, StudentResult, Course, GradeLevel, AttendanceRecord, StudentAccount, FeePayment, StaffPagePermission, ALL_STAFF_PAGES, AppState, ParentAccount, ResultPublishRequest, TimedStaffDelegation, AdminSectionKey, UserPagesAccessState, Assignment } from '../types';
+import { FeeStructure, StudentApplication, Announcement, TeacherAccount, TeacherAssignmentRole, StudentResult, Course, GradeLevel, AttendanceRecord, StudentAccount, FeePayment, StaffPagePermission, ALL_STAFF_PAGES, AppState, ParentAccount, ResultPublishRequest, TimedStaffDelegation, AdminSectionKey, UserPagesAccessState, Assignment, ExamTimetable } from '../types';
 import { AdminAssignmentsManager } from './AdminAssignmentsManager';
 import { GRADE_GROUPS, GRADE_ORDER, STANDARD_SUBJECTS } from '../constants';
 import { PaymentReviewDashboard } from './PaymentReviewDashboard';
@@ -45,6 +45,7 @@ import { AdminGradingCriteriaManager } from './AdminGradingCriteriaManager';
 import { StudentIDCardModal } from './StudentIDCardModal';
 import { normalizeCourseName } from '../utils/courseUtils';
 import { AdminDirectGradeEntry } from './AdminDirectGradeEntry';
+import { AdminExamTimetableSpreadsheet } from './AdminExamTimetableSpreadsheet';
 
 interface AdminPanelProps {
   fees: FeeStructure;
@@ -115,6 +116,9 @@ interface AdminPanelProps {
   onSaveResult?: (result: StudentResult) => void;
   onDeleteResult?: (resultId: string) => void;
   onBatchSaveResults?: (results: StudentResult[]) => void;
+  examTimetables?: ExamTimetable[];
+  onSaveExamTimetable?: (timetable: ExamTimetable) => void;
+  onDeleteExamTimetable?: (id: string) => void;
   initialTab?: string;
 }
 
@@ -181,6 +185,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   onSaveResult,
   onDeleteResult,
   onBatchSaveResults,
+  examTimetables = [],
+  onSaveExamTimetable,
+  onDeleteExamTimetable,
   initialTab
 }) => {
   // Admin Provisioning State
@@ -296,7 +303,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [inputBalanceValue, setInputBalanceValue] = useState<string>('');
   const [balanceSaveSuccessId, setBalanceSaveSuccessId] = useState<string | null>(null);
   const [selectedStudentForIDCard, setSelectedStudentForIDCard] = useState<StudentAccount | null>(null);
-  const [activeTab, setActiveTab] = useState<'attendance' | 'attendanceScanning' | 'academicTrends' | 'payments' | 'resultPublish' | 'directGrading' | 'fees' | 'bankAccount' | 'applications' | 'teachers' | 'courses' | 'calendar' | 'announcements' | 'access' | 'parents' | 'export' | 'delegations' | 'pageAccess' | 'assignments' | 'gradingCriteria'>((initialTab as any) || 'attendance');
+  const [activeTab, setActiveTab] = useState<'attendance' | 'attendanceScanning' | 'academicTrends' | 'payments' | 'resultPublish' | 'directGrading' | 'fees' | 'bankAccount' | 'applications' | 'teachers' | 'courses' | 'calendar' | 'examTimetable' | 'announcements' | 'access' | 'parents' | 'export' | 'delegations' | 'pageAccess' | 'assignments' | 'gradingCriteria'>((initialTab as any) || 'attendance');
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState<boolean>(false);
   const [rejectModalRequestId, setRejectModalRequestId] = useState<string | null>(null);
   const [rejectFeedbackText, setRejectFeedbackText] = useState<string>('');
@@ -683,6 +690,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     { id: 'courses', label: 'Courses', adminKey: 'courses' },
     { id: 'assignments', label: '📝 Assignments & Homework (Basic 5 - SS 3)', adminKey: 'courses' },
     { id: 'calendar', label: 'Calendar', adminKey: 'calendar' },
+    { id: 'examTimetable', label: '🗓️ Exam Timetable (Spreadsheet)', adminKey: 'examTimetable' },
     { id: 'announcements', label: 'Bulletins', adminKey: 'announcements' },
     { id: 'access', label: 'Students & Pupils Access', adminKey: 'applications' },
     { id: 'pageAccess', label: '🔒 User Pages Access Control', adminKey: 'applications' },
@@ -4282,6 +4290,17 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             onSaveResult={onSaveResult}
             onDeleteResult={onDeleteResult}
             onBatchSaveResults={onBatchSaveResults}
+          />
+        )}
+
+        {activeTab === 'examTimetable' && (
+          <AdminExamTimetableSpreadsheet
+            examTimetables={examTimetables}
+            courses={courses}
+            activeTerm={activeTerm}
+            adminName={activeStaffName || 'School Administrator'}
+            onSaveExamTimetable={(tt) => onSaveExamTimetable?.(tt)}
+            onDeleteExamTimetable={onDeleteExamTimetable}
           />
         )}
         </div>

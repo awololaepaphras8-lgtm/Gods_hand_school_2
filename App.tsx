@@ -22,6 +22,7 @@ import {
   UserPageKey, 
   ALL_USER_PAGES, 
   ClassTimetable,
+  ExamTimetable,
   ParentStaffMessage,
   ChatChannelMessage,
   MeetingSession,
@@ -68,7 +69,13 @@ import { generateStudentId } from './utils/studentIdGenerator';
 import { downloadQrCodeImage } from './utils/exportService';
 import { getInitialTheme, applyThemeToDocument } from './utils/themeManager';
 import { verifyCredential, generateSecureTempPassword } from './utils/authSecurity';
-import { isTermResultFeePaid } from './utils/resultFeeService';
+import {
+  isTermResultFeePaid,
+  getBroadcastStatusForDossier,
+  normalizeGradeKey,
+  normalizeTermKey,
+  doesResultBelongToStudent
+} from './utils/resultFeeService';
 
 // Secret URL route checker and cleaner
 const checkSecretPath = (keyword: string): boolean => {
@@ -329,6 +336,7 @@ const App: React.FC = () => {
             fees: (dbState.fees && Object.keys(dbState.fees).length > 0) ? dbState.fees : prev.fees,
             academicCalendar: dbState.academicCalendar || prev.academicCalendar,
             timetables: (dbState.timetables && dbState.timetables.length > 0) ? dbState.timetables : prev.timetables,
+            examTimetables: (dbState.examTimetables && dbState.examTimetables.length > 0) ? dbState.examTimetables : prev.examTimetables,
             userPagesAccess: dbState.userPagesAccess || prev.userPagesAccess,
             parentStaffMessages: (dbState.parentStaffMessages && dbState.parentStaffMessages.length > 0) ? dbState.parentStaffMessages : prev.parentStaffMessages,
             chatMessages: (dbState.chatMessages && dbState.chatMessages.length > 0) ? dbState.chatMessages : prev.chatMessages,
@@ -619,7 +627,10 @@ const App: React.FC = () => {
     };
 
     const updatedResults = state.results.map(res => {
-      if (res.grade === req.grade && res.term.toLowerCase() === req.term.toLowerCase()) {
+      if (
+        normalizeGradeKey(res.grade) === normalizeGradeKey(req.grade) &&
+        normalizeTermKey(res.term) === normalizeTermKey(req.term)
+      ) {
         return { ...res, published: true };
       }
       return res;
@@ -679,7 +690,10 @@ const App: React.FC = () => {
 
   const handleSendResultsToPupils = (grade: GradeLevel, term: string) => {
     const updatedResults = state.results.map(r => {
-      if (r.grade === grade && r.term.toLowerCase() === term.toLowerCase()) {
+      if (
+        normalizeGradeKey(r.grade) === normalizeGradeKey(grade) &&
+        normalizeTermKey(r.term) === normalizeTermKey(term)
+      ) {
         return { ...r, published: true };
       }
       return r;
@@ -688,13 +702,16 @@ const App: React.FC = () => {
     const publishAnnouncement: Announcement = {
       id: `ANN-${Date.now()}`,
       title: `Official Terminal Results: ${grade} (${term})`,
-      content: `All terminal scores and report cards for ${grade} (${term}) have been delivered to all pupils. Log in to your student or parent dashboard to view standings and download your official report card.`,
+      content: `All terminal scores and report cards for ${grade} (${term}) have been delivered to parents and pupils. Parents can log in to the Result Checker to pay the ₦1,000 term clearance fee and view/download the official report card.`,
       date: new Date().toLocaleDateString()
     };
 
     setState(prev => {
       const updatedRequests = (prev.resultPublishRequests || []).map(r => {
-        if (r.grade === grade && r.term.toLowerCase() === term.toLowerCase()) {
+        if (
+          normalizeGradeKey(r.grade) === normalizeGradeKey(grade) &&
+          normalizeTermKey(r.term) === normalizeTermKey(term)
+        ) {
           return { ...r, status: 'approved' as const };
         }
         return r;
@@ -968,9 +985,35 @@ const App: React.FC = () => {
       const updated = exists
         ? list.map(t => (t.id === timetable.id || (t.grade === timetable.grade && (t.term || 'First Term') === (timetable.term || 'First Term'))) ? timetable : t)
         : [...list, timetable];
-      return { ...prev, timetables: updated };
+      const next = { ...prev, timetables: updated };
+      stateService.saveState(next);
+      return next;
     });
     realtimeService.saveClassTimetable(timetable);
+  };
+
+  const handleSaveExamTimetable = (examTimetable: ExamTimetable) => {
+    setState(prev => {
+      const list = prev.examTimetables || [];
+      const exists = list.some(e => e.id === examTimetable.id);
+      const updated = exists
+        ? list.map(e => e.id === examTimetable.id ? examTimetable : e)
+        : [examTimetable, ...list];
+      const next = { ...prev, examTimetables: updated };
+      stateService.saveState(next);
+      return next;
+    });
+    realtimeService.saveExamTimetable(examTimetable);
+  };
+
+  const handleDeleteExamTimetable = (examId: string) => {
+    setState(prev => {
+      const updated = (prev.examTimetables || []).filter(e => e.id !== examId);
+      const next = { ...prev, examTimetables: updated };
+      stateService.saveState(next);
+      return next;
+    });
+    realtimeService.deleteExamTimetable(examId);
   };
 
   const toggleStudentEntry = (studentId: string, allowed: boolean) => {
@@ -1174,7 +1217,11 @@ const App: React.FC = () => {
     setLoginError('Incorrect teacher username or password.');
   };
 
-  const handleParentLogin = (emailOrPhone: string, pass: string): boolean => {
+  const handleParentLogin = (
+    emailOrPhone: string,
+    pass: string,
+    redirectView: 'parentPortal' | 'resultChecker' | null = 'parentPortal'
+  ): boolean => {
     const query = emailOrPhone.trim().toLowerCase();
     const parent = (state.parents || []).find(p => 
       (p.email.toLowerCase() === query || p.phone.trim() === emailOrPhone.trim() || p.id.toLowerCase() === query) && verifyCredential(pass, p.password)
@@ -1184,8 +1231,11 @@ const App: React.FC = () => {
       setCurrentUser(parent.fullName);
       setCurrentParentId(parent.id);
       setLoginError('');
-      setView('parentPortal');
-      saveAuthSession(UserRole.PARENT, parent.fullName, parent.id, 'parentPortal');
+      const targetView = redirectView === null ? view : redirectView;
+      if (redirectView !== null) {
+        setView(redirectView);
+      }
+      saveAuthSession(UserRole.PARENT, parent.fullName, parent.id, targetView);
       return true;
     } else {
       setLoginError('Invalid parent email, phone number, or password.');
@@ -1933,6 +1983,7 @@ const App: React.FC = () => {
               payments={state.payments}
               attendance={state.attendance}
               results={state.results}
+              resultPublishRequests={state.resultPublishRequests || []}
               calendar={state.academicCalendar}
               announcements={state.announcements}
               onAddExistingChild={handleAddExistingChild}
@@ -1942,6 +1993,10 @@ const App: React.FC = () => {
               onSimulateGateScan={handleSimulateGateScan}
               onGoToReceipts={() => {
                 setView('studentReceipts');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              onOpenResultChecker={() => {
+                setView('resultChecker');
                 window.scrollTo({ top: 0, behavior: 'smooth' });
               }}
               onMessageTeacher={() => {
@@ -1955,6 +2010,7 @@ const App: React.FC = () => {
               onLogout={handleLogout}
               bankAccountConfig={state.bankAccountConfig}
               resultCheckerFees={state.resultCheckerFees}
+              examTimetables={state.examTimetables || []}
             />
           ) : (
             <ParentAuth 
@@ -2327,6 +2383,7 @@ const App: React.FC = () => {
                       grade={currentStudentObj.grade}
                       activeTerm={currentStudentObj.activeTerm || 'First Term'}
                       timetables={state.timetables || []}
+                      examTimetables={state.examTimetables || []}
                     />
                   </div>
                 )}
@@ -2359,14 +2416,32 @@ const App: React.FC = () => {
                     </div>
 
                     {(() => {
-                      const activeTermForStudent = currentStudentObj?.activeTerm || 'First Term';
+                      const activeTermForStudent = currentStudentObj?.activeTerm || state.activeTerm || 'First Term';
+                      const broadcastStatus = currentStudentObj
+                        ? getBroadcastStatusForDossier(state.results, state.resultPublishRequests || [], currentStudentObj.grade, activeTermForStudent)
+                        : { status: 'unreleased' as const };
+                      const isBroadcastReady = broadcastStatus.status === 'approved';
                       const hasTermPaid = currentStudentObj 
-                        ? isTermResultFeePaid(state.payments, currentStudentObj.id, currentStudentObj.name, activeTermForStudent, '2025/2026 Academic Session')
+                        ? isTermResultFeePaid(state.payments, currentStudentObj.id, currentStudentObj.name, activeTermForStudent, '2025/2026 Academic Session', currentStudentObj.grade)
                         : false;
                       const studentPayments = currentStudentObj 
                         ? state.payments.filter(p => p.studentId === currentStudentObj.id || p.studentName.toLowerCase() === currentStudentObj.name.toLowerCase())
                         : [];
                       const pendingResultPayment = studentPayments.find(p => p.type === 'result_fee' && p.status === 'pending');
+
+                      if (!isBroadcastReady) {
+                        return (
+                          <div className="p-5 sm:p-6 bg-slate-50 rounded-2xl border-2 border-slate-200 text-center space-y-3">
+                            <div className="text-3xl">⏳</div>
+                            <h4 className="font-serif font-black text-blue-900 text-sm break-words">
+                              {currentStudentObj?.grade} • {activeTermForStudent} Awaiting Admin Broadcast
+                            </h4>
+                            <p className="text-xs text-slate-600 leading-relaxed font-medium break-words">
+                              Results will appear after the School Administrator accepts staff broadcast permission and your Parent unlocks the term on the Result Checker.
+                            </p>
+                          </div>
+                        );
+                      }
 
                       if (!hasTermPaid) {
                         return (
@@ -2377,8 +2452,8 @@ const App: React.FC = () => {
                             </h4>
                             <p className="text-xs text-amber-900 leading-relaxed font-medium break-words">
                               {pendingResultPayment 
-                                ? "Your proof of payment (₦1,000) has been uploaded and is currently awaiting confirmation from the administrator."
-                                : "To view your official report card dossier, pay the one-time result fee of ₦1,000 via Paystack for instant automated unlock."
+                                ? "Your parent's proof of payment (₦1,000) has been uploaded and is currently awaiting confirmation from the administrator."
+                                : "Broadcast is approved! Ask your Parent or Guardian to sign in on the Result Checker page and pay the ₦1,000 term clearance fee to unlock your official report card."
                               }
                             </p>
                             <button
@@ -2388,11 +2463,20 @@ const App: React.FC = () => {
                               }}
                               className="min-h-[44px] px-4 py-2.5 bg-blue-900 hover:bg-blue-800 text-yellow-400 rounded-xl text-xs font-black uppercase tracking-wider transition-all shadow-md inline-flex items-center justify-center cursor-pointer"
                             >
-                              {pendingResultPayment ? "Check Payment Status" : "Pay ₦1,000 with Paystack →"}
+                              {pendingResultPayment ? "Check Payment Status" : "Open Parent Result Checker →"}
                             </button>
                           </div>
                         );
                       }
+
+                      const currentClassTermResults = currentStudentObj
+                        ? state.results.filter(
+                            r =>
+                              doesResultBelongToStudent(r, currentStudentObj) &&
+                              normalizeGradeKey(r.grade) === normalizeGradeKey(currentStudentObj.grade) &&
+                              normalizeTermKey(r.term) === normalizeTermKey(activeTermForStudent)
+                          )
+                        : [];
 
                       return (
                         <div className="space-y-3">
@@ -2410,14 +2494,14 @@ const App: React.FC = () => {
                             <span className="text-[10px] bg-yellow-400 text-blue-950 px-2 py-0.5 rounded font-black shrink-0">Official Crest</span>
                           </button>
 
-                          {state.results.filter(r => r.studentName === currentUser).length === 0 ? (
+                          {currentClassTermResults.length === 0 ? (
                             <p className="p-8 text-center text-slate-300 font-black uppercase text-[10px] bg-slate-50 rounded-2xl border-2 border-dashed">No scores uploaded yet</p>
                           ) : (
-                            state.results.filter(r => r.studentName === currentUser).map(result => (
+                            currentClassTermResults.map(result => (
                               <div key={result.id} className="p-4 sm:p-5 border border-slate-100 rounded-2xl flex flex-wrap justify-between items-center gap-2 bg-slate-50 hover:bg-white hover:shadow-md transition-all">
                                 <div className="min-w-0">
                                   <p className="font-black text-blue-900 break-words whitespace-normal">{result.subject}</p>
-                                  <p className="text-[10px] text-slate-400 font-black uppercase break-words">{result.term}</p>
+                                  <p className="text-[10px] text-slate-400 font-black uppercase break-words">{result.grade} • {result.term}</p>
                                 </div>
                                 <div className={`text-xl font-black shrink-0 ${result.score >= 50 ? 'text-green-600' : 'text-red-500'}`}>
                                   {result.score}%
@@ -2586,6 +2670,7 @@ const App: React.FC = () => {
                 onShiftStudent={shiftStudentToNextClass}
                 onBatchShiftStudents={shiftMultipleStudentsToNextClass}
                 timetables={state.timetables || []}
+                examTimetables={state.examTimetables || []}
                 onSaveTimetable={handleSaveClassTimetable}
                 parentMessages={state.parentStaffMessages || []}
                 parents={state.parents || []}
@@ -2656,6 +2741,19 @@ const App: React.FC = () => {
                 students={state.studentAccounts}
                 results={state.results}
                 payments={state.payments}
+                currentParent={currentParentObj || null}
+                isParentLoggedIn={role === UserRole.PARENT && !!currentParentObj}
+                onParentLogin={(emailOrPhone, pass) => handleParentLogin(emailOrPhone, pass, null)}
+                onGoToParentAuth={() => {
+                  setView('parentAuth');
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                onGoToParentPortal={() => {
+                  handleNav('parentPortal');
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                resultPublishRequests={state.resultPublishRequests || []}
+                activeTerm={state.activeTerm || 'First Term'}
                 currentStudent={currentStudentObj || null}
                 isLoggedIn={role === UserRole.STUDENT && !!currentStudentObj}
                 onLogin={(emailOrId, pass) => {
@@ -2665,7 +2763,7 @@ const App: React.FC = () => {
                   return handleSubmitParentPayment(paymentData);
                 }}
                 onBack={() => {
-                  setView(role === UserRole.STUDENT ? 'portal' : 'home');
+                  setView(role === UserRole.PARENT ? 'parentPortal' : role === UserRole.STUDENT ? 'portal' : 'home');
                   window.scrollTo({ top: 0, behavior: 'smooth' });
                 }}
                 onGoToStudentAuth={() => {
@@ -2764,6 +2862,9 @@ const App: React.FC = () => {
                 onSaveResult={handleSaveAdminResult}
                 onDeleteResult={handleDeleteResult}
                 onBatchSaveResults={handleBatchSaveResults}
+                examTimetables={state.examTimetables || []}
+                onSaveExamTimetable={handleSaveExamTimetable}
+                onDeleteExamTimetable={handleDeleteExamTimetable}
               />
               </div>
             </div>
@@ -2828,6 +2929,9 @@ const App: React.FC = () => {
                 onSaveResult={handleSaveAdminResult}
                 onDeleteResult={handleDeleteResult}
                 onBatchSaveResults={handleBatchSaveResults}
+                examTimetables={state.examTimetables || []}
+                onSaveExamTimetable={handleSaveExamTimetable}
+                onDeleteExamTimetable={handleDeleteExamTimetable}
                 onExitDelegation={() => {
                   setView('teacher');
                   window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -2925,6 +3029,9 @@ const App: React.FC = () => {
                 onAddAssignment={handleAddAssignment}
                 onUpdateAssignment={handleUpdateAssignment}
                 onDeleteAssignment={handleDeleteAssignment}
+                examTimetables={state.examTimetables || []}
+                onSaveExamTimetable={handleSaveExamTimetable}
+                onDeleteExamTimetable={handleDeleteExamTimetable}
                 initialTab="attendanceScanning"
               />
               </div>
@@ -2958,6 +3065,7 @@ const App: React.FC = () => {
                 onShiftStudent={shiftStudentToNextClass}
                 onBatchShiftStudents={shiftMultipleStudentsToNextClass}
                 timetables={state.timetables || []}
+                examTimetables={state.examTimetables || []}
                 onSaveTimetable={handleSaveClassTimetable}
                 parentMessages={state.parentStaffMessages || []}
                 parents={state.parents || []}

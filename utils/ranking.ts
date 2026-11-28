@@ -50,18 +50,47 @@ export const computeClassRankings = (
 ): Map<string, StudentClassStanding> => {
   const rankingMap = new Map<string, StudentClassStanding>();
 
-  // 1. Filter students in this grade
-  const classStudents = students.filter(s => s.grade === grade);
+  // 1. Collect all students currently in this grade PLUS any students with historical results in (grade, term)
+  const cohortMap = new Map<string, { studentId?: string; studentName: string; grade: GradeLevel }>();
+
+  students
+    .filter(s => s.grade === grade)
+    .forEach(s => {
+      const key = s.name.trim().toLowerCase();
+      cohortMap.set(key, { studentId: s.id, studentName: s.name, grade: s.grade });
+    });
+
+  results
+    .filter(r => r.grade === grade && r.term.toLowerCase() === term.toLowerCase())
+    .forEach(r => {
+      const key = r.studentName.trim().toLowerCase();
+      if (!cohortMap.has(key)) {
+        const matchedStudent = students.find(
+          s => (r.studentId && s.id === r.studentId) || s.name.trim().toLowerCase() === key
+        );
+        cohortMap.set(key, {
+          studentId: r.studentId || matchedStudent?.id,
+          studentName: r.studentName,
+          grade: r.grade
+        });
+      }
+    });
+
+  const classStudents = Array.from(cohortMap.values());
 
   // If no students in class, return empty map
   if (classStudents.length === 0) return rankingMap;
 
   // 2. Compute performance for each student in the class for the specified term
   const classPerformances = classStudents.map(student => {
+    const cleanName = student.studentName.trim().toLowerCase();
     const studentResults = results.filter(r => 
       r.grade === grade &&
       r.term.toLowerCase() === term.toLowerCase() &&
-      r.studentName.trim().toLowerCase() === student.name.trim().toLowerCase()
+      (
+        (student.studentId && r.studentId && r.studentId.trim().toLowerCase() === student.studentId.trim().toLowerCase()) ||
+        r.studentName.trim().toLowerCase() === cleanName
+      )
     );
 
     const subjectCount = studentResults.length;
@@ -69,8 +98,8 @@ export const computeClassRankings = (
     const averageScore = subjectCount > 0 ? parseFloat((totalScore / subjectCount).toFixed(2)) : 0;
 
     return {
-      studentId: student.id,
-      studentName: student.name,
+      studentId: student.studentId,
+      studentName: student.studentName,
       grade: student.grade,
       totalScore,
       averageScore,
@@ -96,7 +125,7 @@ export const computeClassRankings = (
     const position = currentRank;
     const positionOrdinal = formatOrdinal(position);
 
-    rankingMap.set(perf.studentName.trim().toLowerCase(), {
+    const entry: StudentClassStanding = {
       studentId: perf.studentId,
       studentName: perf.studentName,
       grade: perf.grade,
@@ -109,7 +138,13 @@ export const computeClassRankings = (
       systemPosition: position, // will update below
       systemPositionOrdinal: positionOrdinal,
       totalStudentsInSystem: students.length
-    });
+    };
+
+    rankingMap.set(perf.studentName.trim().toLowerCase(), entry);
+    if (perf.studentId) {
+      rankingMap.set(perf.studentId, entry);
+      rankingMap.set(perf.studentId.trim().toLowerCase(), entry);
+    }
   });
 
   // 3. Also compute school-wide system ranking across ALL students for this term

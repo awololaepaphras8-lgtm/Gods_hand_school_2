@@ -93,6 +93,30 @@ export interface ClassTimetable {
   updatedBy?: string;
 }
 
+export interface ExamTimetableRow {
+  id: string;
+  date: string;
+  day: string;
+  timeSlot: string;
+  sessionLabel: string;
+  isBreak?: boolean;
+  subjectsByGrade: Record<string, string>;
+}
+
+export interface ExamTimetable {
+  id: string;
+  title: string;
+  examType: 'Terminal Exam' | 'Mid-Term Test' | 'Mock Exam' | 'Entrance Exam';
+  term: string;
+  academicYear: string;
+  columns: string[];
+  rows: ExamTimetableRow[];
+  notes?: string;
+  published: boolean;
+  updatedAt: string;
+  updatedBy: string;
+}
+
 export type TeacherAssignmentRole = 'class_teacher' | 'subject_teacher' | 'both';
 
 export interface TeacherAccount {
@@ -166,6 +190,7 @@ export interface StudentResult {
   teacherComment?: string;
   position?: string | number;
   term: string;
+  session?: string;
   teacherName: string;
   date: string;
   published?: boolean;
@@ -176,6 +201,7 @@ export interface ResultPublishRequest {
   teacherName: string;
   grade: GradeLevel;
   term: string;
+  session?: string;
   subject?: string;
   studentCount: number;
   scoreCount: number;
@@ -244,6 +270,7 @@ export type AdminSectionKey =
   | 'teachers'
   | 'courses'
   | 'calendar'
+  | 'examTimetable'
   | 'announcements'
   | 'parents'
   | 'gradingCriteria'
@@ -278,6 +305,7 @@ export const ALL_ADMIN_SECTIONS: AdminSectionConfig[] = [
   { id: 'teachers', label: 'Staff & Classroom Directory', description: 'Staff records, classroom & syllabus assignments', icon: '👔' },
   { id: 'courses', label: 'Curriculum & Subjects', description: 'Manage courses, syllabi and grade duplications', icon: '📚' },
   { id: 'calendar', label: 'Academic Calendar', description: 'Manage term resumption, examinations & vacation dates', icon: '📅' },
+  { id: 'examTimetable', label: 'Exam Timetable Spreadsheet', description: 'Build, edit, import and publish exam timetables in spreadsheet format', icon: '🗓️' },
   { id: 'announcements', label: 'School Bulletins', description: 'Publish announcements to parents and students', icon: '📢' },
   { id: 'parents', label: 'Parent Accounts & Links', description: 'Link registered parents to pupils and view family hubs', icon: '👨‍👩‍👧‍👦' },
   { id: 'export', label: 'Data Export & Reports', description: 'Generate comprehensive backups, CSVs and student registers', icon: '📊' },
@@ -527,6 +555,7 @@ export interface AppState {
   timedStaffDelegations?: TimedStaffDelegation[];
   userPagesAccess?: UserPagesAccessState;
   timetables?: ClassTimetable[];
+  examTimetables?: ExamTimetable[];
   parentStaffMessages?: ParentStaffMessage[];
   chatMessages?: ChatChannelMessage[];
   meetings?: MeetingSession[];

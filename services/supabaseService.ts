@@ -15,6 +15,7 @@ import {
   TimedStaffDelegation,
   UserPagesAccessState,
   ClassTimetable,
+  ExamTimetable,
   ParentStaffMessage,
   ChatChannelMessage,
   MeetingSession,
@@ -150,6 +151,7 @@ export const fetchSupabaseState = async (): Promise<Partial<AppState> | null> =>
       resultPublishRequests: [],
       timedStaffDelegations: [],
       timetables: [],
+      examTimetables: [],
       parentStaffMessages: [],
       chatMessages: [],
       meetings: [],
@@ -369,18 +371,45 @@ export const fetchSupabaseState = async (): Promise<Partial<AppState> | null> =>
       };
     }
 
-    // 15. Class Timetables
+    // 15. Class Timetables & Exam Timetables
     if (timetablesRes && timetablesRes.data && timetablesRes.data.length > 0) {
-      partial.timetables = timetablesRes.data.map((tt: any): ClassTimetable => ({
-        id: tt.id,
-        grade: tt.grade,
-        term: tt.term || 'First Term',
-        academicYear: tt.academic_year || '2024/2025',
-        periods: Array.isArray(tt.periods) ? tt.periods : (typeof tt.periods === 'string' ? JSON.parse(tt.periods) : []),
-        notes: tt.notes || '',
-        updatedAt: tt.updated_at || new Date().toISOString(),
-        updatedBy: tt.updated_by || 'Teacher'
-      }));
+      const classList: ClassTimetable[] = [];
+      const examList: ExamTimetable[] = [];
+      timetablesRes.data.forEach((tt: any) => {
+        const parsedPeriods = Array.isArray(tt.periods)
+          ? tt.periods
+          : (typeof tt.periods === 'string' ? JSON.parse(tt.periods) : tt.periods);
+
+        if ((typeof tt.grade === 'string' && tt.grade.startsWith('__EXAM__::')) || (parsedPeriods && !Array.isArray(parsedPeriods) && parsedPeriods.__isExamTimetable)) {
+          const examObj = parsedPeriods as ExamTimetable;
+          examList.push({
+            id: examObj.id || tt.id,
+            title: examObj.title || 'Examination Timetable',
+            examType: examObj.examType || 'Terminal Exam',
+            term: examObj.term || tt.term || 'First Term',
+            academicYear: examObj.academicYear || tt.academic_year || '2025/2026 Academic Session',
+            columns: Array.isArray(examObj.columns) ? examObj.columns : [],
+            rows: Array.isArray(examObj.rows) ? examObj.rows : [],
+            notes: examObj.notes ?? tt.notes ?? '',
+            published: examObj.published ?? true,
+            updatedAt: examObj.updatedAt || tt.updated_at || new Date().toISOString(),
+            updatedBy: examObj.updatedBy || tt.updated_by || 'School Administrator'
+          });
+        } else {
+          classList.push({
+            id: tt.id,
+            grade: tt.grade,
+            term: tt.term || 'First Term',
+            academicYear: tt.academic_year || '2024/2025',
+            periods: Array.isArray(parsedPeriods) ? parsedPeriods : [],
+            notes: tt.notes || '',
+            updatedAt: tt.updated_at || new Date().toISOString(),
+            updatedBy: tt.updated_by || 'Teacher'
+          });
+        }
+      });
+      partial.timetables = classList;
+      partial.examTimetables = examList;
     }
 
     // 16. Parent-Staff Direct Messages
@@ -837,6 +866,26 @@ export const setupRealtimeSync = (
         onStateUpdate(prev => ({
           ...prev,
           timetables: (prev.timetables || []).filter(t => t.id !== data.id)
+        }));
+        break;
+
+      case 'EXAM_TIMETABLE_SAVED':
+        onStateUpdate(prev => {
+          const list = prev.examTimetables || [];
+          const exists = list.some(t => t.id === data.id);
+          return {
+            ...prev,
+            examTimetables: exists
+              ? list.map(t => t.id === data.id ? data : t)
+              : [data, ...list]
+          };
+        });
+        break;
+
+      case 'EXAM_TIMETABLE_DELETED':
+        onStateUpdate(prev => ({
+          ...prev,
+          examTimetables: (prev.examTimetables || []).filter(t => t.id !== data.id)
         }));
         break;
 
@@ -1500,30 +1549,62 @@ export const setupRealtimeSync = (
 
           case 'timetables':
             if (eventType === 'INSERT' || eventType === 'UPDATE') {
-              const mappedTt: ClassTimetable = {
-                id: newRecord.id,
-                grade: newRecord.grade,
-                term: newRecord.term || 'First Term',
-                academicYear: newRecord.academic_year || '2024/2025',
-                periods: Array.isArray(newRecord.periods) ? newRecord.periods : (typeof newRecord.periods === 'string' ? JSON.parse(newRecord.periods) : []),
-                notes: newRecord.notes || '',
-                updatedAt: newRecord.updated_at || new Date().toISOString(),
-                updatedBy: newRecord.updated_by || 'Teacher'
-              };
-              onStateUpdate(prev => {
-                const list = prev.timetables || [];
-                const exists = list.some(t => t.id === mappedTt.id || (t.grade === mappedTt.grade && (t.term || 'First Term') === (mappedTt.term || 'First Term')));
-                return {
-                  ...prev,
-                  timetables: exists
-                    ? list.map(t => (t.id === mappedTt.id || (t.grade === mappedTt.grade && (t.term || 'First Term') === (mappedTt.term || 'First Term'))) ? mappedTt : t)
-                    : [...list, mappedTt]
+              const parsedPeriods = Array.isArray(newRecord.periods)
+                ? newRecord.periods
+                : (typeof newRecord.periods === 'string' ? JSON.parse(newRecord.periods) : newRecord.periods);
+
+              if ((typeof newRecord.grade === 'string' && newRecord.grade.startsWith('__EXAM__::')) || (parsedPeriods && !Array.isArray(parsedPeriods) && parsedPeriods.__isExamTimetable)) {
+                const examObj = parsedPeriods as ExamTimetable;
+                const mappedExam: ExamTimetable = {
+                  id: examObj.id || newRecord.id,
+                  title: examObj.title || 'Examination Timetable',
+                  examType: examObj.examType || 'Terminal Exam',
+                  term: examObj.term || newRecord.term || 'First Term',
+                  academicYear: examObj.academicYear || newRecord.academic_year || '2025/2026 Academic Session',
+                  columns: Array.isArray(examObj.columns) ? examObj.columns : [],
+                  rows: Array.isArray(examObj.rows) ? examObj.rows : [],
+                  notes: examObj.notes ?? newRecord.notes ?? '',
+                  published: examObj.published ?? true,
+                  updatedAt: examObj.updatedAt || newRecord.updated_at || new Date().toISOString(),
+                  updatedBy: examObj.updatedBy || newRecord.updated_by || 'School Administrator'
                 };
-              });
+                onStateUpdate(prev => {
+                  const list = prev.examTimetables || [];
+                  const exists = list.some(t => t.id === mappedExam.id);
+                  return {
+                    ...prev,
+                    examTimetables: exists
+                      ? list.map(t => t.id === mappedExam.id ? mappedExam : t)
+                      : [mappedExam, ...list]
+                  };
+                });
+              } else {
+                const mappedTt: ClassTimetable = {
+                  id: newRecord.id,
+                  grade: newRecord.grade,
+                  term: newRecord.term || 'First Term',
+                  academicYear: newRecord.academic_year || '2024/2025',
+                  periods: Array.isArray(parsedPeriods) ? parsedPeriods : [],
+                  notes: newRecord.notes || '',
+                  updatedAt: newRecord.updated_at || new Date().toISOString(),
+                  updatedBy: newRecord.updated_by || 'Teacher'
+                };
+                onStateUpdate(prev => {
+                  const list = prev.timetables || [];
+                  const exists = list.some(t => t.id === mappedTt.id || (t.grade === mappedTt.grade && (t.term || 'First Term') === (mappedTt.term || 'First Term')));
+                  return {
+                    ...prev,
+                    timetables: exists
+                      ? list.map(t => (t.id === mappedTt.id || (t.grade === mappedTt.grade && (t.term || 'First Term') === (mappedTt.term || 'First Term'))) ? mappedTt : t)
+                      : [...list, mappedTt]
+                  };
+                });
+              }
             } else if (eventType === 'DELETE' && oldRecord.id) {
               onStateUpdate(prev => ({
                 ...prev,
-                timetables: (prev.timetables || []).filter(t => t.id !== oldRecord.id)
+                timetables: (prev.timetables || []).filter(t => t.id !== oldRecord.id),
+                examTimetables: (prev.examTimetables || []).filter(t => t.id !== oldRecord.id)
               }));
             }
             break;
@@ -2634,6 +2715,45 @@ export const realtimeService = {
         await supabase.from('timetables').delete().eq('id', id);
       } catch (err) {
         console.error('Supabase delete timetable failed:', err);
+      }
+    }
+  },
+
+  // Save or update exam timetable spreadsheet
+  saveExamTimetable: async (examTimetable: ExamTimetable) => {
+    broadcastLocalChange({ type: 'EXAM_TIMETABLE_SAVED', data: examTimetable });
+
+    if (supabase) {
+      try {
+        const { error } = await supabase.from('timetables').upsert({
+          id: examTimetable.id,
+          grade: `__EXAM__::${examTimetable.id}`,
+          term: examTimetable.term,
+          academic_year: examTimetable.academicYear,
+          periods: { __isExamTimetable: true, ...examTimetable },
+          notes: examTimetable.notes || null,
+          updated_at: examTimetable.updatedAt,
+          updated_by: examTimetable.updatedBy
+        }, { onConflict: 'id' });
+
+        if (error) {
+          console.error('Supabase saveExamTimetable error:', error);
+        }
+      } catch (err) {
+        console.error('Supabase save exam timetable failed:', err);
+      }
+    }
+  },
+
+  // Delete exam timetable spreadsheet
+  deleteExamTimetable: async (id: string) => {
+    broadcastLocalChange({ type: 'EXAM_TIMETABLE_DELETED', data: { id } });
+
+    if (supabase) {
+      try {
+        await supabase.from('timetables').delete().eq('id', id);
+      } catch (err) {
+        console.error('Supabase delete exam timetable failed:', err);
       }
     }
   },

@@ -1,6 +1,6 @@
 
 import React, { useState, useEffect } from 'react';
-import { Course, StudentResult, GradeLevel, StudentAccount, AttendanceRecord, StaffPagePermission, ALL_STAFF_PAGES, Announcement, ResultPublishRequest, TimedStaffDelegation, AdminSectionKey, ALL_ADMIN_SECTIONS, ClassTimetable, ParentStaffMessage, ParentAccount, TeacherAssignmentRole, GradingCriterion } from '../types';
+import { Course, StudentResult, GradeLevel, StudentAccount, AttendanceRecord, StaffPagePermission, ALL_STAFF_PAGES, Announcement, ResultPublishRequest, TimedStaffDelegation, AdminSectionKey, ALL_ADMIN_SECTIONS, ClassTimetable, ExamTimetable, ParentStaffMessage, ParentAccount, TeacherAssignmentRole, GradingCriterion } from '../types';
 import { GRADE_GROUPS, getNextGradeLevel } from '../constants';
 import { AttendanceCameraScanner } from './AttendanceCameraScanner';
 import { StandardReportCard } from './StandardReportCard';
@@ -11,7 +11,7 @@ import { DedicatedAppInstallModal } from './DedicatedAppInstallModal';
 import { generateSecureTempPassword } from '../utils/authSecurity';
 import { StaffBatchMarksheet } from './StaffBatchMarksheet';
 import { StaffMasterBroadsheet } from './StaffMasterBroadsheet';
-import { getStaffAssignedCourses, normalizeCourseName } from '../utils/courseUtils';
+import { getTimetableSubjectsForGrade, getTimetableSubjectsForGrades, normalizeCourseName } from '../utils/courseUtils';
 
 interface TeacherDashboardProps {
   username: string;
@@ -29,6 +29,7 @@ interface TeacherDashboardProps {
   resultPublishRequests?: ResultPublishRequest[];
   timedStaffDelegations?: TimedStaffDelegation[];
   timetables?: ClassTimetable[];
+  examTimetables?: ExamTimetable[];
   parentMessages?: ParentStaffMessage[];
   parents?: ParentAccount[];
   onOpenAdminDelegation?: (sectionKey?: AdminSectionKey) => void;
@@ -69,6 +70,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
   resultPublishRequests = [],
   timedStaffDelegations = [],
   timetables = [],
+  examTimetables = [],
   parentMessages = [],
   parents = [],
   canCreateStudents = false,
@@ -149,11 +151,10 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
   const [staffGradingMode, setStaffGradingMode] = useState<'both' | 'test_only' | 'exam_only'>('both');
   const [selectedStudent, setSelectedStudent] = useState<string>('');
   const [selectedSubject, setSelectedSubject] = useState<string>('');
-  const [customSubject, setCustomSubject] = useState<string>('');
   const [caScore, setCaScore] = useState<number>(0);
   const [examScore, setExamScore] = useState<number>(0);
   const [totalScore, setTotalScore] = useState<number>(0);
-  const [term, setTerm] = useState<string>('First Term');
+  const [term, setTerm] = useState<string>(currentTerm || 'First Term');
   const [publishFeedback, setPublishFeedback] = useState<string | null>(null);
 
   // Scanner status & Term state
@@ -357,30 +358,71 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
   const today = new Date().toLocaleDateString();
   const presentToday = attendance.filter(a => a.date === today && filteredStudents.some(s => s.id === a.studentId));
 
-  // Courses strictly assigned to this staff member's class(es), deduplicated so subjects like "Mathematics" appear ONCE
-  const staffAssignedCourses = getStaffAssignedCourses(courses, {
-    assignedGrades: authorizedGrades,
-    assignedSubjects,
-    assignmentRole
-  });
+  // Subjects strictly sourced from the class/exam timetable for this staff member's assigned class(es)
+  const timetableCoursesList = getTimetableSubjectsForGrades(
+    authorizedGrades,
+    examTimetables,
+    timetables,
+    currentTerm
+  );
+
+  const courseGradeTimetableSubjects = getTimetableSubjectsForGrade(
+    courseGrade,
+    examTimetables,
+    timetables,
+    currentTerm
+  );
+
+  // Keep courseName synced to subjects present in the timetable for courseGrade
+  useEffect(() => {
+    if (courseGradeTimetableSubjects.length === 0) {
+      if (courseName !== '') setCourseName('');
+      return;
+    }
+    const isValid = courseGradeTimetableSubjects.some(
+      s => s.toLowerCase() === courseName.trim().toLowerCase()
+    );
+    if (!isValid) {
+      setCourseName(courseGradeTimetableSubjects[0]);
+    }
+  }, [courseGrade, examTimetables, timetables, currentTerm]);
+
+  // Single Pupil Form: strictly subjects in the timetable for the selected pupil's class (or selected class filter)
+  const selectedPupilForGrading = allStudents.find(s => s.id === selectedStudent);
+  const singleEntryTargetGrade =
+    selectedPupilForGrading?.grade || (gradeClassFilter !== 'all' ? gradeClassFilter : '');
+  const singleEntryTimetableSubjects: string[] = singleEntryTargetGrade
+    ? getTimetableSubjectsForGrade(singleEntryTargetGrade, examTimetables, timetables, term)
+    : getTimetableSubjectsForGrades(authorizedGrades, examTimetables, timetables, term).map(s => s.name);
+
+  useEffect(() => {
+    if (singleEntryTimetableSubjects.length === 0) {
+      if (selectedSubject !== '') setSelectedSubject('');
+      return;
+    }
+    if (selectedSubject && !singleEntryTimetableSubjects.some(s => s.toLowerCase() === selectedSubject.trim().toLowerCase())) {
+      setSelectedSubject(singleEntryTimetableSubjects[0]);
+    }
+  }, [singleEntryTargetGrade, term, examTimetables, timetables]);
 
   const handleAddCourse = (e: React.FormEvent) => {
     e.preventDefault();
-    if (courseName) {
-      const cleanName = normalizeCourseName(courseName);
-      // Prevent redundant duplicates in this class
-      const alreadyExists = courses.some(
-        c => c.grade === courseGrade && normalizeCourseName(c.name).toLowerCase() === cleanName.toLowerCase()
-      );
-      if (alreadyExists) {
-        alert(`Subject "${cleanName}" is already registered for ${courseGrade}. Redundant duplicates are prevented.`);
-        return;
-      }
-      onAddCourse(cleanName, courseGrade, courseDesc);
-      setCourseName('');
-      setCourseDesc('');
-      alert(`✓ Subject "${cleanName}" successfully registered for ${courseGrade}!`);
+    if (!courseName) return;
+    const cleanName = normalizeCourseName(courseName);
+    if (!courseGradeTimetableSubjects.some(s => s.toLowerCase() === cleanName.toLowerCase())) {
+      alert(`"${cleanName}" is not in the timetable for ${courseGrade}. Only timetable subjects for each class can be added.`);
+      return;
     }
+    const alreadyExists = courses.some(
+      c => c.grade === courseGrade && normalizeCourseName(c.name).toLowerCase() === cleanName.toLowerCase()
+    );
+    if (alreadyExists) {
+      alert(`Subject "${cleanName}" is already registered for ${courseGrade}. Redundant duplicates are prevented.`);
+      return;
+    }
+    onAddCourse(cleanName, courseGrade, courseDesc);
+    setCourseDesc('');
+    alert(`✓ Syllabus note for "${cleanName}" saved for ${courseGrade}!`);
   };
 
   const handleCaChange = (val: number) => {
@@ -411,7 +453,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
   const handleAddGrade = (e: React.FormEvent) => {
     e.preventDefault();
     const student = allStudents.find(s => s.id === selectedStudent);
-    const finalSubject = selectedSubject === '__custom__' ? customSubject.trim() : selectedSubject;
+    const finalSubject = selectedSubject.trim();
 
     if (!student) {
       alert("Please select a student or pupil.");
@@ -425,7 +467,16 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
     }
 
     if (!finalSubject) {
-      alert("Please specify a subject name.");
+      alert("Please select a subject from the class timetable.");
+      return;
+    }
+
+    const allowedForClass = getTimetableSubjectsForGrade(student.grade, examTimetables, timetables, term);
+    if (
+      allowedForClass.length > 0 &&
+      !allowedForClass.some(s => s.toLowerCase() === normalizeCourseName(finalSubject).toLowerCase())
+    ) {
+      alert(`"${finalSubject}" is not listed in the timetable for ${student.grade}. Only timetable subjects for this class can be graded.`);
       return;
     }
 
@@ -449,19 +500,21 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
     }
 
     onAddResult({
+      studentId: student.id,
       studentName: student.name,
       grade: student.grade,
       subject: finalSubject,
       caScore: effectiveCa,
       examScore: effectiveExam,
       score: calculatedTotal,
-      term: term
+      term: term,
+      session: '2025/2026 Academic Session',
+      published: false
     });
 
     setCaScore(0);
     setExamScore(0);
     setTotalScore(0);
-    setCustomSubject('');
     
     if (staffGradingMode === 'test_only') {
       alert(`✓ Test / Continuous Assessment recorded for ${student.name} (${finalSubject})!\nTest Score: ${effectiveCa}/40 (Exam deferred/pending)`);
@@ -533,7 +586,13 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                   Class: {g}
                 </span>
               ))}
-              {assignedSubjects && assignedSubjects.length > 0 && assignedSubjects.map(subj => (
+              {assignedSubjects && assignedSubjects.length > 0 && assignedSubjects
+                .filter(subj =>
+                  timetableCoursesList.some(
+                    tc => tc.name.toLowerCase() === normalizeCourseName(subj).toLowerCase()
+                  )
+                )
+                .map(subj => (
                 <span key={subj} className="px-3 py-1 bg-indigo-800 text-yellow-300 border border-indigo-600 rounded-lg text-[10px] font-black uppercase tracking-tighter shadow-md">
                   ★ Subject: {subj}
                 </span>
@@ -746,9 +805,9 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
             </div>
             <div className="p-5 sm:p-8 bg-yellow-50 rounded-3xl border-2 border-yellow-100">
                <p className="text-slate-500 font-bold text-xs uppercase tracking-widest mb-2 break-words whitespace-normal">
-                 Assigned Courses {authorizedGrades.length > 0 ? `(${authorizedGrades.join(', ')})` : ''}
+                 Timetable Subjects {authorizedGrades.length > 0 ? `(${authorizedGrades.join(', ')})` : ''}
                </p>
-               <p className="text-4xl sm:text-5xl font-black text-blue-900">{staffAssignedCourses.length}</p>
+               <p className="text-4xl sm:text-5xl font-black text-blue-900">{timetableCoursesList.length}</p>
             </div>
             <div className="p-5 sm:p-8 bg-indigo-50 rounded-3xl border-2 border-indigo-100">
                <p className="text-slate-500 font-bold text-xs uppercase tracking-widest mb-2">Results Uploaded</p>
@@ -2137,6 +2196,8 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                   allStudents={staffStudents}
                   courses={courses}
                   results={results}
+                  timetables={timetables}
+                  examTimetables={examTimetables}
                   activeTerm={currentTerm}
                   gradingCriteria={gradingCriteria}
                   onBatchSaveResults={onBatchSaveResults}
@@ -2150,6 +2211,8 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                   allStudents={staffStudents}
                   courses={courses}
                   results={results}
+                  timetables={timetables}
+                  examTimetables={examTimetables}
                   activeTerm={currentTerm}
                   gradingCriteria={gradingCriteria}
                   onBatchSaveResults={onBatchSaveResults}
@@ -2204,38 +2267,32 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                       </select>
                     </div>
                     
-                    {/* Subject Selection */}
+                    {/* Subject Selection (Strictly from Timetable for the selected pupil's class) */}
                     <div className="space-y-2">
                       <div className="flex flex-wrap justify-between items-center gap-2">
                         <label className="text-xs font-black text-blue-900 uppercase tracking-widest">
-                          Subject
+                          Timetable Subject {singleEntryTargetGrade ? `(${singleEntryTargetGrade})` : ''}
                         </label>
-                        {assignedSubjects && assignedSubjects.length > 0 && (
-                          <span className="text-[10px] font-black text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded-md border border-indigo-200">
-                            ★ {assignedSubjects.length} Assigned Subject(s)
-                          </span>
-                        )}
+                        <span className="text-[10px] font-black text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded-md border border-indigo-200">
+                          🗓️ {singleEntryTimetableSubjects.length} In Timetable
+                        </span>
                       </div>
 
-                      {/* Quick chips for assigned subjects */}
-                      {assignedSubjects && assignedSubjects.length > 0 && (
+                      {/* Quick chips strictly from class timetable */}
+                      {singleEntryTimetableSubjects.length > 0 && (
                         <div className="flex flex-wrap gap-2 p-2.5 bg-indigo-50/60 rounded-xl border border-indigo-100">
-                          <span className="text-[10px] font-bold text-indigo-900 self-center mr-1">Your Subjects:</span>
-                          {assignedSubjects.map(subj => (
+                          {singleEntryTimetableSubjects.map(subj => (
                             <button
                               type="button"
                               key={subj}
-                              onClick={() => {
-                                setSelectedSubject(subj);
-                                setCustomSubject('');
-                              }}
+                              onClick={() => setSelectedSubject(subj)}
                               className={`px-3 py-2 min-h-[44px] rounded-lg text-[10px] font-black uppercase transition-all ${
                                 selectedSubject === subj
                                   ? 'bg-indigo-900 text-yellow-300 shadow-sm'
                                   : 'bg-white text-indigo-900 border border-indigo-200 hover:bg-indigo-100'
                               }`}
                             >
-                              ★ {subj}
+                              {subj}
                             </button>
                           ))}
                         </div>
@@ -2247,31 +2304,19 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                         onChange={(e) => setSelectedSubject(e.target.value)}
                         className="w-full min-h-[44px] px-4 py-3.5 bg-white border-2 border-blue-100 rounded-2xl font-bold outline-none text-xs text-blue-950"
                       >
-                        <option value="">-- Choose Subject --</option>
-                        {assignedSubjects && assignedSubjects.length > 0 && (
-                          <optgroup label="★ My Assigned Subjects">
-                            {assignedSubjects.map(subj => (
-                              <option key={`my-subj-${subj}`} value={subj}>★ {subj} (Assigned to You)</option>
+                        {singleEntryTimetableSubjects.length === 0 ? (
+                          <option value="">
+                            -- No timetable subjects found for {singleEntryTargetGrade || 'assigned classes'} --
+                          </option>
+                        ) : (
+                          <>
+                            <option value="">-- Choose Timetable Subject --</option>
+                            {singleEntryTimetableSubjects.map(subj => (
+                              <option key={subj} value={subj}>{subj}</option>
                             ))}
-                          </optgroup>
+                          </>
                         )}
-                        <optgroup label={`Assigned Courses (${authorizedGrades.join(', ') || 'My Class'})`}>
-                          {staffAssignedCourses.map(c => (
-                            <option key={c.id} value={c.name}>{c.name}</option>
-                          ))}
-                        </optgroup>
-                        <option value="__custom__">➕ Type Custom Subject...</option>
                       </select>
-                      {selectedSubject === '__custom__' && (
-                        <input 
-                          type="text"
-                          required
-                          placeholder="Enter subject name (e.g. Mathematics, English Studies, Yoruba)"
-                          value={customSubject}
-                          onChange={(e) => setCustomSubject(e.target.value)}
-                          className="w-full min-h-[44px] mt-2 px-4 py-3 bg-white border-2 border-yellow-400 rounded-2xl font-bold outline-none text-blue-900 text-xs"
-                        />
-                      )}
                     </div>
 
                     {/* Academic Term */}
@@ -2564,19 +2609,11 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
         {activeTab === 'courses' && (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-16">
              <div>
-               <h3 className="text-xl sm:text-2xl font-black text-blue-900 mb-6 sm:mb-8 font-serif">Contribute to Curriculum</h3>
+               <h3 className="text-xl sm:text-2xl font-black text-blue-900 mb-2 font-serif">Class Timetable Syllabus</h3>
+               <p className="text-xs text-slate-500 font-medium mb-6 break-words">
+                 Subjects are strictly synchronized from the Admin &amp; Class Timetable for each class. Select a class and timetable subject below to attach a syllabus objective.
+               </p>
                <form onSubmit={handleAddCourse} className="space-y-6 bg-slate-50 p-4 sm:p-8 rounded-3xl border-2 border-slate-100">
-                  <div className="space-y-2">
-                    <label className="text-xs font-black text-slate-400 uppercase tracking-widest">Subject Title</label>
-                    <input 
-                      type="text" 
-                      required
-                      value={courseName}
-                      onChange={(e) => setCourseName(e.target.value)}
-                      placeholder="e.g. Basic Science"
-                      className="w-full min-h-[44px] px-4 py-3.5 bg-white border-2 border-slate-200 rounded-2xl font-bold focus:ring-4 focus:ring-blue-100 outline-none"
-                    />
-                  </div>
                   <div className="space-y-2">
                     <label className="text-xs font-black text-slate-400 uppercase tracking-widest">Class / Grade</label>
                     <select 
@@ -2584,9 +2621,31 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                       onChange={(e) => setCourseGrade(e.target.value as GradeLevel)}
                       className="w-full min-h-[44px] px-4 py-3.5 bg-white border-2 border-slate-200 rounded-2xl font-bold focus:ring-4 focus:ring-blue-100 outline-none"
                     >
-                      {assignedGrades.map(lvl => (
+                      {authorizedGrades.map(lvl => (
                         <option key={lvl} value={lvl}>{lvl}</option>
                       ))}
+                    </select>
+                  </div>
+                  <div className="space-y-2">
+                    <label className="text-xs font-black text-slate-400 uppercase tracking-widest flex items-center justify-between gap-2">
+                      <span>Timetable Subject ({courseGrade})</span>
+                      <span className="text-[10px] font-bold text-indigo-700">
+                        {courseGradeTimetableSubjects.length} In Timetable
+                      </span>
+                    </label>
+                    <select
+                      required
+                      value={courseName}
+                      onChange={(e) => setCourseName(e.target.value)}
+                      className="w-full min-h-[44px] px-4 py-3.5 bg-white border-2 border-slate-200 rounded-2xl font-bold focus:ring-4 focus:ring-blue-100 outline-none"
+                    >
+                      {courseGradeTimetableSubjects.length === 0 ? (
+                        <option value="">-- No subjects in timetable for {courseGrade} --</option>
+                      ) : (
+                        courseGradeTimetableSubjects.map(subj => (
+                          <option key={subj} value={subj}>{subj}</option>
+                        ))
+                      )}
                     </select>
                   </div>
                   <div className="space-y-2">
@@ -2599,8 +2658,12 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                       placeholder="What will students and pupils learn?"
                     />
                   </div>
-                  <button type="submit" className="w-full min-h-[44px] py-4 bg-blue-900 text-yellow-400 font-black text-base sm:text-lg rounded-2xl shadow-xl hover:bg-blue-800 transition-all">
-                    Register New Subject
+                  <button
+                    type="submit"
+                    disabled={courseGradeTimetableSubjects.length === 0 || !courseName}
+                    className="w-full min-h-[44px] py-4 bg-blue-900 text-yellow-400 font-black text-base sm:text-lg rounded-2xl shadow-xl hover:bg-blue-800 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    Save Timetable Subject Objective
                   </button>
                </form>
              </div>
@@ -2608,104 +2671,113 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
               <div className="space-y-6">
                 <div>
                   <h3 className="text-xl sm:text-2xl font-black text-blue-900 font-serif break-words">
-                    Academic Course List ({staffAssignedCourses.length})
+                    Class Timetable Subjects ({timetableCoursesList.length})
                   </h3>
                   <p className="text-xs text-slate-500 font-medium mt-1 break-words">
-                    Showing only courses assigned for your class ({authorizedGrades.join(', ') || 'No class assigned'}). Deduplicated with no repeats.
+                    Showing strictly the subjects scheduled in the timetable for your assigned class(es): {authorizedGrades.join(', ') || 'No class assigned'}.
                   </p>
                 </div>
 
                 <div className="space-y-4 max-h-[500px] overflow-y-auto pr-2 custom-scrollbar">
-                  {staffAssignedCourses.length === 0 ? (
+                  {timetableCoursesList.length === 0 ? (
                     <div className="p-10 sm:p-12 text-center bg-slate-50 rounded-3xl border-2 border-dashed border-slate-200 text-slate-400 font-bold text-xs uppercase break-words">
-                      No courses currently assigned for your class ({authorizedGrades.join(', ') || 'No class assigned'}).
+                      No subjects found in the timetable for your class ({authorizedGrades.join(', ') || 'No class assigned'}).
                     </div>
                   ) : (
-                    staffAssignedCourses.map(course => (
-                      <div key={course.id} className="p-4 sm:p-6 bg-white border-2 border-slate-100 rounded-2xl group hover:border-blue-200 transition-colors">
-                        <div className="flex flex-wrap justify-between items-start gap-3">
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-2 flex-wrap">
-                              <p className="font-black text-blue-900 text-base sm:text-lg break-words">{course.name}</p>
-                              {course.grades.map(g => (
-                                <span key={g} className="text-[10px] font-black uppercase bg-blue-100 text-blue-800 px-2.5 py-0.5 rounded-full">
-                                  {g}
-                                </span>
+                    timetableCoursesList.map(item => {
+                      const matchingCourse = courses.find(
+                        c =>
+                          normalizeCourseName(c.name).toLowerCase() === item.name.toLowerCase() &&
+                          item.grades.includes(c.grade)
+                      );
+                      return (
+                        <div key={item.name} className="p-4 sm:p-6 bg-white border-2 border-slate-100 rounded-2xl group hover:border-blue-200 transition-colors">
+                          <div className="flex flex-wrap justify-between items-start gap-3">
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <p className="font-black text-blue-900 text-base sm:text-lg break-words">{item.name}</p>
+                                {item.grades.map(g => (
+                                  <span key={g} className="text-[10px] font-black uppercase bg-blue-100 text-blue-800 px-2.5 py-0.5 rounded-full">
+                                    {g}
+                                  </span>
+                                ))}
+                              </div>
+                              <p className="text-xs text-slate-500 mt-1 break-words">
+                                {matchingCourse?.description || 'Scheduled in class timetable.'}
+                              </p>
+                            </div>
+                            {onDuplicateCourse && matchingCourse && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (duplicateCourseId === matchingCourse.id) {
+                                    setDuplicateCourseId(null);
+                                  } else {
+                                    setDuplicateCourseId(matchingCourse.id);
+                                    setTargetDuplicateGrades([...assignedGrades]);
+                                  }
+                                }}
+                                className="px-3.5 py-2 min-h-[44px] bg-yellow-400 text-blue-900 hover:bg-yellow-500 font-black text-[10px] uppercase rounded-xl transition-all shadow-sm shrink-0"
+                              >
+                                📋 Duplicate
+                              </button>
+                            )}
+                          </div>
+
+                        {matchingCourse && duplicateCourseId === matchingCourse.id && onDuplicateCourse && (
+                          <div className="mt-4 p-4 bg-yellow-50/80 rounded-2xl border-2 border-yellow-200">
+                            <p className="text-xs font-black text-blue-900 uppercase mb-2 break-words">Duplicate "{item.name}" objective to target classes:</p>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mb-3 bg-white p-2.5 rounded-xl border border-yellow-200 text-xs">
+                              {assignedGrades.map(g => (
+                                <label key={g} className="flex items-center space-x-2 font-bold text-slate-700 cursor-pointer min-h-[44px] px-2">
+                                  <input 
+                                    type="checkbox"
+                                    checked={targetDuplicateGrades.includes(g)}
+                                    onChange={(e) => {
+                                      if (e.target.checked) {
+                                        setTargetDuplicateGrades(prev => [...prev, g]);
+                                      } else {
+                                        setTargetDuplicateGrades(prev => prev.filter(itemGrade => itemGrade !== g));
+                                      }
+                                    }}
+                                    className="w-5 h-5 rounded text-blue-900"
+                                  />
+                                  <span>{g}</span>
+                                </label>
                               ))}
                             </div>
-                            <p className="text-xs text-slate-500 mt-1 break-words">{course.description || 'No description provided.'}</p>
-                          </div>
-                          {onDuplicateCourse && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (duplicateCourseId === course.id) {
+                            <div className="flex flex-wrap justify-end gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setDuplicateCourseId(null)}
+                                className="px-4 py-2 min-h-[44px] bg-slate-200 text-slate-600 font-black text-[10px] uppercase rounded-lg"
+                              >
+                                Cancel
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (targetDuplicateGrades.length === 0) {
+                                    alert("Please select at least one class.");
+                                    return;
+                                  }
+                                  onDuplicateCourse(matchingCourse.id, targetDuplicateGrades);
+                                  alert(`Course "${item.name}" duplicated to ${targetDuplicateGrades.length} classes!`);
                                   setDuplicateCourseId(null);
-                                } else {
-                                  setDuplicateCourseId(course.id);
-                                  setTargetDuplicateGrades([...assignedGrades]);
-                                }
-                              }}
-                              className="px-3.5 py-2 min-h-[44px] bg-yellow-400 text-blue-900 hover:bg-yellow-500 font-black text-[10px] uppercase rounded-xl transition-all shadow-sm shrink-0"
-                            >
-                              📋 Duplicate
-                            </button>
-                          )}
-                        </div>
-
-                      {duplicateCourseId === course.id && onDuplicateCourse && (
-                        <div className="mt-4 p-4 bg-yellow-50/80 rounded-2xl border-2 border-yellow-200">
-                          <p className="text-xs font-black text-blue-900 uppercase mb-2 break-words">Duplicate "{course.name}" to target classes:</p>
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mb-3 bg-white p-2.5 rounded-xl border border-yellow-200 text-xs">
-                            {assignedGrades.map(g => (
-                              <label key={g} className="flex items-center space-x-2 font-bold text-slate-700 cursor-pointer min-h-[44px] px-2">
-                                <input 
-                                  type="checkbox"
-                                  checked={targetDuplicateGrades.includes(g)}
-                                  onChange={(e) => {
-                                    if (e.target.checked) {
-                                      setTargetDuplicateGrades(prev => [...prev, g]);
-                                    } else {
-                                      setTargetDuplicateGrades(prev => prev.filter(item => item !== g));
-                                    }
-                                  }}
-                                  className="w-5 h-5 rounded text-blue-900"
-                                />
-                                <span>{g}</span>
-                              </label>
-                            ))}
+                                }}
+                                className="px-4 py-2 min-h-[44px] bg-blue-900 text-yellow-400 font-black text-[10px] uppercase rounded-lg shadow-md"
+                              >
+                                Confirm
+                              </button>
+                            </div>
                           </div>
-                          <div className="flex flex-wrap justify-end gap-2">
-                            <button
-                              type="button"
-                              onClick={() => setDuplicateCourseId(null)}
-                              className="px-4 py-2 min-h-[44px] bg-slate-200 text-slate-600 font-black text-[10px] uppercase rounded-lg"
-                            >
-                              Cancel
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (targetDuplicateGrades.length === 0) {
-                                  alert("Please select at least one class.");
-                                  return;
-                                }
-                                onDuplicateCourse(course.id, targetDuplicateGrades);
-                                alert(`Course "${course.name}" duplicated to ${targetDuplicateGrades.length} classes!`);
-                                setDuplicateCourseId(null);
-                              }}
-                              className="px-4 py-2 min-h-[44px] bg-blue-900 text-yellow-400 font-black text-[10px] uppercase rounded-lg shadow-md"
-                            >
-                              Confirm
-                            </button>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  ))
-                )}
-              </div>
-             </div>
+                        )}
+                      </div>
+                      );
+                    })
+                  )}
+                </div>
+               </div>
           </div>
         )}
 

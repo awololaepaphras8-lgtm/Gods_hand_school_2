@@ -1,8 +1,157 @@
 
-import { AppState, UserPagesAccessState, SchoolBankAccountConfig, CallRecording, GradingCriterion, ResultCheckerFeeRecord } from '../types';
-import { INITIAL_FEES, APP_STORAGE_KEY, DEFAULT_BANK_ACCOUNT_CONFIG, DEFAULT_GRADING_CRITERIA } from '../constants';
+import { AppState, UserPagesAccessState, SchoolBankAccountConfig, CallRecording, GradingCriterion, ResultCheckerFeeRecord, ExamTimetable } from '../types';
+import { INITIAL_FEES, APP_STORAGE_KEY, DEFAULT_BANK_ACCOUNT_CONFIG, DEFAULT_GRADING_CRITERIA, GRADE_ORDER } from '../constants';
 import { INITIAL_DEFAULT_TIMETABLES } from '../constants/timetableDefaults';
 import { INITIAL_STUDENT_HASH, INITIAL_PARENT_HASH } from '../utils/authSecurity';
+
+export const DEFAULT_EXAM_TIMETABLES: ExamTimetable[] = [
+  {
+    id: 'EXAM-FIRST-TERM-2026',
+    title: 'First Term Terminal Examination Timetable',
+    examType: 'Terminal Exam',
+    term: 'First Term',
+    academicYear: '2025/2026 Academic Session',
+    columns: [...GRADE_ORDER],
+    published: true,
+    notes: 'All pupils and students must arrive at 07:45 AM with complete writing materials and clearance pass. Electronic devices are strictly prohibited in examination halls.',
+    updatedAt: new Date().toISOString(),
+    updatedBy: 'School Administrator',
+    rows: [
+      {
+        id: 'EXR-1',
+        date: '2026-12-07',
+        day: 'Monday',
+        timeSlot: '08:30 - 10:00',
+        sessionLabel: 'Paper 1 (Morning)',
+        subjectsByGrade: {
+          'Crèche': 'Rhyme & Action',
+          'Prenursery 1': 'Oral Phonics',
+          'Prenursery 2': 'Phonics & Rhymes',
+          'Nursery 1': 'Number Work',
+          'Nursery 2': 'Number Work',
+          'Basic 1': 'Mathematics',
+          'Basic 2': 'Mathematics',
+          'Basic 3': 'Mathematics',
+          'Basic 4': 'Mathematics',
+          'Basic 5': 'Mathematics',
+          'JSS 1': 'Mathematics',
+          'JSS 2': 'Mathematics',
+          'JSS 3': 'Mathematics',
+          'SS 1 (Science)': 'Mathematics',
+          'SS 1 (Commerce and Arts)': 'Mathematics',
+          'SS 2 (Science)': 'Mathematics',
+          'SS 2 (Commerce and Arts)': 'Mathematics',
+          'SS 3 (Science)': 'Mathematics',
+          'SS 3 (Commerce and Arts)': 'Mathematics'
+        }
+      },
+      {
+        id: 'EXR-2',
+        date: '2026-12-07',
+        day: 'Monday',
+        timeSlot: '10:30 - 12:00',
+        sessionLabel: 'Paper 2 (Midday)',
+        subjectsByGrade: {
+          'Crèche': 'Color Identification',
+          'Prenursery 1': 'Scribbling & Shapes',
+          'Prenursery 2': 'Letter Work',
+          'Nursery 1': 'Letter Work',
+          'Nursery 2': 'Letter Work',
+          'Basic 1': 'Civic Education',
+          'Basic 2': 'Civic Education',
+          'Basic 3': 'Civic Education',
+          'Basic 4': 'Civic Education',
+          'Basic 5': 'Civic Education',
+          'JSS 1': 'Civic Education',
+          'JSS 2': 'Civic Education',
+          'JSS 3': 'Civic Education',
+          'SS 1 (Science)': 'Civic Education',
+          'SS 1 (Commerce and Arts)': 'Civic Education',
+          'SS 2 (Science)': 'Civic Education',
+          'SS 2 (Commerce and Arts)': 'Civic Education',
+          'SS 3 (Science)': 'Civic Education',
+          'SS 3 (Commerce and Arts)': 'Civic Education'
+        }
+      },
+      {
+        id: 'EXR-3',
+        date: '2026-12-08',
+        day: 'Tuesday',
+        timeSlot: '08:30 - 10:00',
+        sessionLabel: 'Paper 1 (Morning)',
+        subjectsByGrade: {
+          'Crèche': 'Picture Naming',
+          'Prenursery 1': 'Number Counting',
+          'Prenursery 2': 'Number Recognition',
+          'Nursery 1': 'Health Habits',
+          'Nursery 2': 'Social Habits',
+          'Basic 1': 'English Language',
+          'Basic 2': 'English Language',
+          'Basic 3': 'English Language',
+          'Basic 4': 'English Language',
+          'Basic 5': 'English Language',
+          'JSS 1': 'English Language',
+          'JSS 2': 'English Language',
+          'JSS 3': 'English Language',
+          'SS 1 (Science)': 'English Language',
+          'SS 1 (Commerce and Arts)': 'English Language',
+          'SS 2 (Science)': 'English Language',
+          'SS 2 (Commerce and Arts)': 'English Language',
+          'SS 3 (Science)': 'English Language',
+          'SS 3 (Commerce and Arts)': 'English Language'
+        }
+      },
+      {
+        id: 'EXR-4',
+        date: '2026-12-08',
+        day: 'Tuesday',
+        timeSlot: '10:30 - 12:00',
+        sessionLabel: 'Paper 2 (Midday)',
+        subjectsByGrade: {
+          'Nursery 1': 'Bible Stories',
+          'Nursery 2': 'Christian Rel. Knowledge',
+          'Basic 1': 'Basic Science & Technology',
+          'Basic 2': 'Basic Science & Technology',
+          'Basic 3': 'Basic Science & Technology',
+          'Basic 4': 'Basic Science & Technology',
+          'Basic 5': 'Basic Science & Technology',
+          'JSS 1': 'Basic Science',
+          'JSS 2': 'Basic Science',
+          'JSS 3': 'Basic Science',
+          'SS 1 (Science)': 'Biology',
+          'SS 1 (Commerce and Arts)': 'Biology',
+          'SS 2 (Science)': 'Biology',
+          'SS 2 (Commerce and Arts)': 'Biology',
+          'SS 3 (Science)': 'Biology',
+          'SS 3 (Commerce and Arts)': 'Biology'
+        }
+      },
+      {
+        id: 'EXR-5',
+        date: '2026-12-09',
+        day: 'Wednesday',
+        timeSlot: '08:30 - 10:00',
+        sessionLabel: 'Paper 1 (Morning)',
+        subjectsByGrade: {
+          'Basic 1': 'Quantitative Reasoning',
+          'Basic 2': 'Quantitative Reasoning',
+          'Basic 3': 'Quantitative Reasoning',
+          'Basic 4': 'Quantitative Reasoning',
+          'Basic 5': 'Quantitative Reasoning',
+          'JSS 1': 'Business Studies',
+          'JSS 2': 'Business Studies',
+          'JSS 3': 'Business Studies',
+          'SS 1 (Science)': 'Economics',
+          'SS 1 (Commerce and Arts)': 'Economics',
+          'SS 2 (Science)': 'Economics',
+          'SS 2 (Commerce and Arts)': 'Economics',
+          'SS 3 (Science)': 'Economics',
+          'SS 3 (Commerce and Arts)': 'Economics'
+        }
+      }
+    ]
+  }
+];
 
 export const DEFAULT_RESULT_CHECKER_FEES: ResultCheckerFeeRecord[] = [
   {
@@ -131,8 +280,10 @@ const DEFAULT_STATE: AppState = {
       caScore: 36,
       examScore: 56,
       term: 'First Term',
+      session: '2025/2026 Academic Session',
       teacherName: 'Mr. Benson',
-      date: new Date().toLocaleDateString()
+      date: new Date().toLocaleDateString(),
+      published: true
     },
     {
       id: 'res-2',
@@ -144,8 +295,10 @@ const DEFAULT_STATE: AppState = {
       caScore: 34,
       examScore: 54,
       term: 'First Term',
+      session: '2025/2026 Academic Session',
       teacherName: 'Mrs. Taiwo',
-      date: new Date().toLocaleDateString()
+      date: new Date().toLocaleDateString(),
+      published: true
     },
     {
       id: 'res-3',
@@ -157,8 +310,10 @@ const DEFAULT_STATE: AppState = {
       caScore: 35,
       examScore: 56,
       term: 'Second Term',
+      session: '2025/2026 Academic Session',
       teacherName: 'Mr. Benson',
-      date: new Date().toLocaleDateString()
+      date: new Date().toLocaleDateString(),
+      published: false
     },
     {
       id: 'res-4',
@@ -170,8 +325,10 @@ const DEFAULT_STATE: AppState = {
       caScore: 38,
       examScore: 56,
       term: 'Third Term',
+      session: '2025/2026 Academic Session',
       teacherName: 'Mr. Benson',
-      date: new Date().toLocaleDateString()
+      date: new Date().toLocaleDateString(),
+      published: false
     },
     {
       id: 'res-5',
@@ -183,8 +340,10 @@ const DEFAULT_STATE: AppState = {
       caScore: 38,
       examScore: 57,
       term: 'First Term',
+      session: '2025/2026 Academic Session',
       teacherName: 'Engr. David',
-      date: new Date().toLocaleDateString()
+      date: new Date().toLocaleDateString(),
+      published: true
     },
     {
       id: 'res-6',
@@ -196,8 +355,10 @@ const DEFAULT_STATE: AppState = {
       caScore: 35,
       examScore: 54,
       term: 'Second Term',
+      session: '2025/2026 Academic Session',
       teacherName: 'Engr. David',
-      date: new Date().toLocaleDateString()
+      date: new Date().toLocaleDateString(),
+      published: false
     },
     {
       id: 'res-7',
@@ -209,8 +370,10 @@ const DEFAULT_STATE: AppState = {
       caScore: 37,
       examScore: 56,
       term: 'Third Term',
+      session: '2025/2026 Academic Session',
       teacherName: 'Mrs. Taiwo',
-      date: new Date().toLocaleDateString()
+      date: new Date().toLocaleDateString(),
+      published: false
     },
     {
       id: 'res-8',
@@ -222,8 +385,10 @@ const DEFAULT_STATE: AppState = {
       caScore: 32,
       examScore: 52,
       term: 'First Term',
+      session: '2025/2026 Academic Session',
       teacherName: 'Miss Comfort',
-      date: new Date().toLocaleDateString()
+      date: new Date().toLocaleDateString(),
+      published: true
     },
     {
       id: 'res-9',
@@ -235,8 +400,10 @@ const DEFAULT_STATE: AppState = {
       caScore: 34,
       examScore: 52,
       term: 'First Term',
+      session: '2025/2026 Academic Session',
       teacherName: 'Miss Comfort',
-      date: new Date().toLocaleDateString()
+      date: new Date().toLocaleDateString(),
+      published: true
     },
     {
       id: 'res-10',
@@ -248,8 +415,10 @@ const DEFAULT_STATE: AppState = {
       caScore: 30,
       examScore: 52,
       term: 'First Term',
+      session: '2025/2026 Academic Session',
       teacherName: 'Mr. Benson',
-      date: new Date().toLocaleDateString()
+      date: new Date().toLocaleDateString(),
+      published: true
     },
     {
       id: 'res-11',
@@ -261,8 +430,10 @@ const DEFAULT_STATE: AppState = {
       caScore: 36,
       examScore: 54,
       term: 'First Term',
+      session: '2025/2026 Academic Session',
       teacherName: 'Mr. Benson',
-      date: new Date().toLocaleDateString()
+      date: new Date().toLocaleDateString(),
+      published: true
     },
     {
       id: 'res-12',
@@ -274,8 +445,10 @@ const DEFAULT_STATE: AppState = {
       caScore: 33,
       examScore: 52,
       term: 'First Term',
+      session: '2025/2026 Academic Session',
       teacherName: 'Engr. David',
-      date: new Date().toLocaleDateString()
+      date: new Date().toLocaleDateString(),
+      published: true
     },
     {
       id: 'res-13',
@@ -287,8 +460,10 @@ const DEFAULT_STATE: AppState = {
       caScore: 35,
       examScore: 53,
       term: 'First Term',
+      session: '2025/2026 Academic Session',
       teacherName: 'Engr. David',
-      date: new Date().toLocaleDateString()
+      date: new Date().toLocaleDateString(),
+      published: true
     },
     {
       id: 'res-14',
@@ -300,8 +475,10 @@ const DEFAULT_STATE: AppState = {
       caScore: 36,
       examScore: 55,
       term: 'First Term',
+      session: '2025/2026 Academic Session',
       teacherName: 'Engr. David',
-      date: new Date().toLocaleDateString()
+      date: new Date().toLocaleDateString(),
+      published: true
     },
     {
       id: 'res-15',
@@ -313,8 +490,10 @@ const DEFAULT_STATE: AppState = {
       caScore: 35,
       examScore: 54,
       term: 'First Term',
+      session: '2025/2026 Academic Session',
       teacherName: 'Engr. David',
-      date: new Date().toLocaleDateString()
+      date: new Date().toLocaleDateString(),
+      published: true
     },
     {
       id: 'res-16',
@@ -326,12 +505,52 @@ const DEFAULT_STATE: AppState = {
       caScore: 37,
       examScore: 56,
       term: 'First Term',
+      session: '2025/2026 Academic Session',
       teacherName: 'Engr. David',
-      date: new Date().toLocaleDateString()
+      date: new Date().toLocaleDateString(),
+      published: true
     }
   ],
   academicCalendar: `1. Resumption: Jan 10th\n2. Mid-Term Break: Feb 15th - 17th\n3. Examination Period: March 20th - 30th\n4. Vacation: April 5th`,
-  resultPublishRequests: [],
+  resultPublishRequests: [
+    {
+      id: 'PUB-REQ-SEED-P4-T1',
+      teacherName: 'Mr. Benson',
+      grade: 'Primary 4',
+      term: 'First Term',
+      session: '2025/2026 Academic Session',
+      studentCount: 1,
+      scoreCount: 2,
+      status: 'approved',
+      timestamp: new Date(Date.now() - 86400000 * 2).toISOString(),
+      reviewedAt: new Date(Date.now() - 86400000).toISOString(),
+      reviewedBy: 'School Proprietor (pro01)'
+    },
+    {
+      id: 'PUB-REQ-SEED-P4-T2',
+      teacherName: 'Mr. Benson',
+      grade: 'Primary 4',
+      term: 'Second Term',
+      session: '2025/2026 Academic Session',
+      studentCount: 1,
+      scoreCount: 1,
+      status: 'pending',
+      timestamp: new Date(Date.now() - 3600000 * 6).toISOString()
+    },
+    {
+      id: 'PUB-REQ-SEED-JSS2-T1',
+      teacherName: 'Engr. David',
+      grade: 'JSS 2',
+      term: 'First Term',
+      session: '2025/2026 Academic Session',
+      studentCount: 1,
+      scoreCount: 1,
+      status: 'approved',
+      timestamp: new Date(Date.now() - 86400000 * 2).toISOString(),
+      reviewedAt: new Date(Date.now() - 86400000).toISOString(),
+      reviewedBy: 'School Proprietor (pro01)'
+    }
+  ],
   timedStaffDelegations: [],
   userPagesAccess: {
     allPagesClosed: false,
@@ -349,6 +568,7 @@ const DEFAULT_STATE: AppState = {
     }
   },
   timetables: INITIAL_DEFAULT_TIMETABLES,
+  examTimetables: DEFAULT_EXAM_TIMETABLES,
   parentStaffMessages: [
     {
       id: 'PSM-1',
@@ -588,6 +808,18 @@ export const stateService = {
           resultPublishRequests: parsed.resultPublishRequests || [],
           timedStaffDelegations: parsed.timedStaffDelegations || [],
           timetables: (parsed.timetables && parsed.timetables.length > 0) ? parsed.timetables : DEFAULT_STATE.timetables,
+          examTimetables: (parsed.examTimetables && parsed.examTimetables.length > 0)
+            ? parsed.examTimetables.map((et: ExamTimetable) => {
+                // Upgrade untouched legacy seed timetable so Basic 1-5, JSS 1-3, and SS 1-3 share identical subjects
+                if (
+                  et.id === 'EXAM-FIRST-TERM-2026' &&
+                  et.rows?.some(r => r.id === 'EXR-2' && r.subjectsByGrade?.['Basic 1'] === 'Civic Education' && r.subjectsByGrade?.['Basic 3'] === 'Social Studies' && r.subjectsByGrade?.['SS 1 (Science)'] === 'Physics')
+                ) {
+                  return DEFAULT_EXAM_TIMETABLES[0];
+                }
+                return et;
+              })
+            : DEFAULT_EXAM_TIMETABLES,
           parentStaffMessages: (parsed.parentStaffMessages && parsed.parentStaffMessages.length > 0) ? parsed.parentStaffMessages : DEFAULT_STATE.parentStaffMessages,
           chatMessages: (parsed.chatMessages && parsed.chatMessages.length > 0) ? parsed.chatMessages : DEFAULT_STATE.chatMessages,
           meetings: (parsed.meetings && parsed.meetings.length > 0) ? parsed.meetings : DEFAULT_STATE.meetings,

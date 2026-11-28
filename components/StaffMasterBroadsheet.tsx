@@ -1,8 +1,8 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { GradeLevel, StudentAccount, StudentResult, Course, GradingCriterion } from '../types';
+import { GradeLevel, StudentAccount, StudentResult, Course, GradingCriterion, ClassTimetable, ExamTimetable } from '../types';
 import { DEFAULT_GRADING_CRITERIA } from '../constants';
 import { formatSubjectName } from '../utils/resultFeeService';
-import { normalizeCourseName, getStaffAssignedCourses } from '../utils/courseUtils';
+import { normalizeCourseName, getTimetableSubjectsForGrade } from '../utils/courseUtils';
 import { formatOrdinal } from '../utils/ranking';
 
 interface StaffMasterBroadsheetProps {
@@ -12,6 +12,8 @@ interface StaffMasterBroadsheetProps {
   allStudents: StudentAccount[];
   courses: Course[];
   results: StudentResult[];
+  timetables?: ClassTimetable[];
+  examTimetables?: ExamTimetable[];
   activeTerm?: string;
   gradingCriteria?: GradingCriterion[];
   onBatchSaveResults?: (results: StudentResult[]) => void;
@@ -29,10 +31,10 @@ interface CellDraft {
 export const StaffMasterBroadsheet: React.FC<StaffMasterBroadsheetProps> = ({
   teacherUsername,
   assignedGrades = [],
-  assignedSubjects = [],
   allStudents = [],
-  courses = [],
   results = [],
+  timetables = [],
+  examTimetables = [],
   activeTerm = 'First Term',
   gradingCriteria = DEFAULT_GRADING_CRITERIA,
   onBatchSaveResults,
@@ -44,8 +46,6 @@ export const StaffMasterBroadsheet: React.FC<StaffMasterBroadsheetProps> = ({
   const [selectedTerm, setSelectedTerm] = useState<string>(activeTerm);
   const [entryMode, setEntryMode] = useState<BroadsheetEntryMode>('split_ca_exam');
   const [searchQuery, setSearchQuery] = useState<string>('');
-  const [extraSubjectInput, setExtraSubjectInput] = useState<string>('');
-  const [customSubjectsList, setCustomSubjectsList] = useState<string[]>([]);
 
   // Draft map: `${studentId}::${subjectKey}` -> CellDraft
   const [draftCells, setDraftCells] = useState<{ [key: string]: CellDraft }>({});
@@ -74,7 +74,6 @@ export const StaffMasterBroadsheet: React.FC<StaffMasterBroadsheetProps> = ({
           }
           if (parsed.selectedTerm) setSelectedTerm(parsed.selectedTerm);
           if (parsed.entryMode) setEntryMode(parsed.entryMode);
-          if (Array.isArray(parsed.customSubjectsList)) setCustomSubjectsList(parsed.customSubjectsList);
           setDraftCells(parsed.draftCells);
           setHasUnsavedDraft(true);
         }
@@ -99,52 +98,10 @@ export const StaffMasterBroadsheet: React.FC<StaffMasterBroadsheetProps> = ({
     );
   }, [classStudents, searchQuery]);
 
-  // Deduplicated subjects strictly for this staff + selectedGrade
+  // Subjects strictly derived from the timetable for selectedGrade
   const sheetSubjects = useMemo(() => {
-    const map = new Map<string, string>();
-
-    // 1. Assigned subjects explicitly configured on staff account
-    (assignedSubjects || []).forEach(subj => {
-      const clean = normalizeCourseName(subj);
-      if (clean) map.set(clean.toLowerCase(), clean);
-    });
-
-    // 2. Class curriculum courses filtered strictly for selectedGrade (or staff assigned courses)
-    const staffClassCourses = getStaffAssignedCourses(courses, {
-      assignedGrades: [selectedGrade],
-      assignedSubjects
-    });
-    staffClassCourses.forEach(c => {
-      const clean = normalizeCourseName(c.name);
-      if (clean) map.set(clean.toLowerCase(), clean);
-    });
-
-    // Fallback: Also include courses registered directly for selectedGrade if teacher is a class teacher with no courses filtered yet
-    if (map.size === 0) {
-      courses
-        .filter(c => c.grade === selectedGrade)
-        .forEach(c => {
-          const clean = normalizeCourseName(c.name);
-          if (clean) map.set(clean.toLowerCase(), clean);
-        });
-    }
-
-    // 3. Any existing saved result subjects for this class + term so saved marks never hide
-    results
-      .filter(r => r.grade === selectedGrade && r.term.toLowerCase() === selectedTerm.toLowerCase())
-      .forEach(r => {
-        const clean = normalizeCourseName(r.subject);
-        if (clean) map.set(clean.toLowerCase(), clean);
-      });
-
-    // 4. Extra custom columns added by teacher during this session
-    customSubjectsList.forEach(subj => {
-      const clean = normalizeCourseName(subj);
-      if (clean) map.set(clean.toLowerCase(), clean);
-    });
-
-    return Array.from(map.values()).sort((a, b) => a.localeCompare(b));
-  }, [courses, assignedSubjects, selectedGrade, selectedTerm, results, customSubjectsList]);
+    return getTimetableSubjectsForGrade(selectedGrade, examTimetables, timetables, selectedTerm);
+  }, [selectedGrade, examTimetables, timetables, selectedTerm]);
 
   // Helper for grading criteria
   const getGradeInfo = (score: number) => {
@@ -215,7 +172,7 @@ export const StaffMasterBroadsheet: React.FC<StaffMasterBroadsheetProps> = ({
     return Math.min(100, Math.round((caNum + examNum) * 10) / 10);
   };
 
-  const persistDraft = (nextDrafts: { [key: string]: CellDraft }, nextCustomSubjects = customSubjectsList) => {
+  const persistDraft = (nextDrafts: { [key: string]: CellDraft }) => {
     try {
       localStorage.setItem(
         storageKey,
@@ -223,7 +180,6 @@ export const StaffMasterBroadsheet: React.FC<StaffMasterBroadsheetProps> = ({
           selectedGrade,
           selectedTerm,
           entryMode,
-          customSubjectsList: nextCustomSubjects,
           draftCells: nextDrafts,
           updatedAt: new Date().toISOString()
         })
@@ -365,18 +321,6 @@ export const StaffMasterBroadsheet: React.FC<StaffMasterBroadsheetProps> = ({
 
     return summaryMap;
   }, [classStudents, sheetSubjects, draftCells, results, selectedGrade, selectedTerm, entryMode]);
-
-  const handleAddExtraSubject = (e: React.FormEvent) => {
-    e.preventDefault();
-    const clean = normalizeCourseName(extraSubjectInput);
-    if (!clean) return;
-    if (!sheetSubjects.some(s => s.toLowerCase() === clean.toLowerCase())) {
-      const updated = [...customSubjectsList, clean];
-      setCustomSubjectsList(updated);
-      persistDraft(draftCells, updated);
-    }
-    setExtraSubjectInput('');
-  };
 
   const handleSaveEntireBroadsheet = () => {
     if (classStudents.length === 0 || sheetSubjects.length === 0) {
@@ -621,23 +565,14 @@ export const StaffMasterBroadsheet: React.FC<StaffMasterBroadsheetProps> = ({
           </div>
         </div>
 
-        {/* Add Subject Column Bar + Status */}
+        {/* Timetable Subject Sync Bar + Status */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
-          <form onSubmit={handleAddExtraSubject} className="flex flex-wrap sm:flex-nowrap items-center gap-2 flex-1 max-w-md">
-            <input
-              type="text"
-              value={extraSubjectInput}
-              onChange={(e) => setExtraSubjectInput(e.target.value)}
-              placeholder="Add another subject column (e.g. Civic Education)..."
-              className="min-h-[44px] flex-1 min-w-[180px] px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold text-blue-950 outline-none focus:bg-white focus:border-blue-900"
-            />
-            <button
-              type="submit"
-              className="min-h-[44px] px-4 py-2 bg-slate-800 hover:bg-blue-900 text-white rounded-xl text-[11px] font-black uppercase tracking-wider transition-all shrink-0"
-            >
-              + Column
-            </button>
-          </form>
+          <div className="inline-flex items-center gap-2 px-3.5 py-2 bg-indigo-50 border border-indigo-200 rounded-xl text-xs font-bold text-indigo-900">
+            <span>🗓️</span>
+            <span>
+              Timetable Subjects for {selectedGrade}: <strong>{sheetSubjects.length}</strong> subject(s)
+            </span>
+          </div>
 
           <div className="flex flex-wrap items-center gap-3 text-xs">
             <span className="inline-flex items-center gap-1.5 font-bold text-slate-600 break-words">
@@ -669,11 +604,11 @@ export const StaffMasterBroadsheet: React.FC<StaffMasterBroadsheetProps> = ({
           </div>
         ) : sheetSubjects.length === 0 ? (
           <div className="p-8 sm:p-12 text-center text-slate-400 space-y-2">
-            <span className="text-4xl block">📚</span>
+            <span className="text-4xl block">🗓️</span>
             <p className="font-serif font-black text-blue-900 text-base break-words">
-              No subject columns found for {selectedGrade}
+              No subjects found in the timetable for {selectedGrade}
             </p>
-            <p className="text-xs break-words">Use the "+ Column" input above to add a subject column to this spreadsheet.</p>
+            <p className="text-xs break-words">Only subjects listed in the Admin Exam Timetable or Class Timetable for {selectedGrade} appear here.</p>
           </div>
         ) : (
           <div className="overflow-x-auto w-full rounded-t-3xl">

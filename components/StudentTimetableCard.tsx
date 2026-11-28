@@ -1,17 +1,54 @@
 import React, { useState } from 'react';
-import { ClassTimetable, GradeLevel, TimetablePeriod } from '../types';
+import { ClassTimetable, ExamTimetable, GradeLevel, TimetablePeriod } from '../types';
 import { DAYS_OF_WEEK } from '../constants/timetableDefaults';
 
 interface StudentTimetableCardProps {
   grade: GradeLevel | string;
   activeTerm?: string;
   timetables?: ClassTimetable[];
+  examTimetables?: ExamTimetable[];
 }
+
+const resolveExamSubjectForGrade = (subjectsByGrade: Record<string, string> | undefined, grade: string): string => {
+  if (!subjectsByGrade) return '';
+  if (subjectsByGrade[grade]) return subjectsByGrade[grade];
+  const aliasMap: Record<string, string[]> = {
+    'Primary 1': ['Basic 1'],
+    'Primary 2': ['Basic 2'],
+    'Primary 3': ['Basic 3'],
+    'Primary 4': ['Basic 4'],
+    'Primary 5': ['Basic 5'],
+    'Pre-Nursery 1': ['Prenursery 1'],
+    'Pre-Nursery 2': ['Prenursery 2'],
+    'SSS 1': ['SS 1 (Science)', 'SS 1 (Commerce and Arts)'],
+    'SSS 2': ['SS 2 (Science)', 'SS 2 (Commerce and Arts)'],
+    'SSS 3': ['SS 3 (Science)', 'SS 3 (Commerce and Arts)'],
+    'SS 1 (Commerce & Arts)': ['SS 1 (Commerce and Arts)'],
+    'SS 2 (Commerce & Arts)': ['SS 2 (Commerce and Arts)'],
+    'SS 3 (Commerce & Arts)': ['SS 3 (Commerce and Arts)'],
+  };
+  const candidates = aliasMap[grade] || [];
+  for (const c of candidates) {
+    if (subjectsByGrade[c]) return subjectsByGrade[c];
+  }
+  const lower = grade.trim().toLowerCase();
+  if (/^(basic|primary)\s*[1-5]/.test(lower)) {
+    return subjectsByGrade['Basic 1–5'] || subjectsByGrade['Basic 1-5'] || '';
+  }
+  if (/^jss\s*[1-3]/.test(lower)) {
+    return subjectsByGrade['JSS 1–3'] || subjectsByGrade['JSS 1-3'] || '';
+  }
+  if (/^sss?\s*[1-3]/.test(lower)) {
+    return subjectsByGrade['SS 1–3'] || subjectsByGrade['SS 1-3'] || '';
+  }
+  return '';
+};
 
 export const StudentTimetableCard: React.FC<StudentTimetableCardProps> = ({
   grade,
   activeTerm = 'First Term',
-  timetables = []
+  timetables = [],
+  examTimetables = []
 }) => {
   // Determine current day of week
   const todayName = new Intl.DateTimeFormat('en-US', { weekday: 'long' }).format(new Date());
@@ -19,7 +56,9 @@ export const StudentTimetableCard: React.FC<StudentTimetableCardProps> = ({
   const defaultTab = isSchoolDay ? todayName : 'Monday';
 
   const [selectedDay, setSelectedDay] = useState<string>(defaultTab);
-  const [viewMode, setViewMode] = useState<'tabular' | 'day' | 'scheduleList'>('tabular');
+  const [viewMode, setViewMode] = useState<'tabular' | 'day' | 'scheduleList' | 'exam'>('tabular');
+  const publishedExams = (examTimetables || []).filter(e => e.published);
+  const activeExam = publishedExams.find(e => e.term === activeTerm) || publishedExams[0] || null;
 
   // Find class timetable for this grade & term (with fallback for any term)
   const classTimetable = timetables.find(
@@ -93,6 +132,18 @@ export const StudentTimetableCard: React.FC<StudentTimetableCardProps> = ({
               <span>📅</span>
               <span>Day Focus</span>
             </button>
+            {publishedExams.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setViewMode('exam')}
+                className={`min-h-[44px] px-3 py-2 rounded-lg text-xs font-black uppercase tracking-wider transition-all flex items-center gap-1.5 ${
+                  viewMode === 'exam' ? 'bg-yellow-400 text-blue-950 shadow-xs' : 'text-blue-200 hover:text-white'
+                }`}
+              >
+                <span>📝</span>
+                <span>Exam Timetable</span>
+              </button>
+            )}
           </div>
 
           <button
@@ -142,7 +193,57 @@ export const StudentTimetableCard: React.FC<StudentTimetableCardProps> = ({
 
       {/* Content Area */}
       <div className="p-4 sm:p-7">
-        {periods.length === 0 ? (
+        {viewMode === 'exam' && activeExam ? (
+          <div className="space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200 pb-3">
+              <div>
+                <h4 className="font-serif font-black text-blue-950 text-base sm:text-lg">
+                  {activeExam.title}
+                </h4>
+                <p className="text-xs text-slate-500 font-medium">
+                  {activeExam.examType} · {activeExam.term} · {activeExam.academicYear} · Class: <strong className="text-blue-900">{grade}</strong>
+                </p>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto rounded-2xl border-2 border-slate-200 shadow-xs">
+              <table className="w-full border-collapse text-left text-xs min-w-[600px]">
+                <thead>
+                  <tr className="bg-blue-900 text-white">
+                    <th className="py-3 px-3 font-black text-[10px] uppercase tracking-wider text-yellow-400">Date</th>
+                    <th className="py-3 px-3 font-black text-[10px] uppercase tracking-wider text-blue-200">Day</th>
+                    <th className="py-3 px-3 font-black text-[10px] uppercase tracking-wider text-yellow-400">Time Slot</th>
+                    <th className="py-3 px-3 font-black text-[10px] uppercase tracking-wider text-blue-200">Paper / Session</th>
+                    <th className="py-3 px-4 font-black text-[10px] uppercase tracking-wider text-white">Subject ({grade})</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200 bg-white">
+                  {activeExam.rows.map((row, idx) => {
+                    const subject = resolveExamSubjectForGrade(row.subjectsByGrade, String(grade));
+                    return (
+                      <tr key={row.id || idx} className={row.isBreak ? 'bg-amber-50/80 font-bold' : 'hover:bg-blue-50/40'}>
+                        <td className="py-2.5 px-3 font-mono font-bold text-blue-950">{row.date}</td>
+                        <td className="py-2.5 px-3 font-bold text-slate-700">{row.day}</td>
+                        <td className="py-2.5 px-3 font-mono font-bold text-slate-700">{row.timeSlot}</td>
+                        <td className="py-2.5 px-3 text-slate-600 font-semibold">{row.sessionLabel}</td>
+                        <td className="py-2.5 px-4 font-black text-blue-950 text-sm">
+                          {row.isBreak ? 'Break / Interval' : (subject || 'No Exam Scheduled')}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            {activeExam.notes && (
+              <div className="p-4 bg-amber-50 border border-amber-200 rounded-2xl text-xs text-amber-950 font-medium">
+                <strong className="uppercase tracking-wider text-[10px] block mb-0.5 text-amber-900">Examination Instructions</strong>
+                {activeExam.notes}
+              </div>
+            )}
+          </div>
+        ) : periods.length === 0 ? (
           <div className="p-10 text-center bg-slate-50 rounded-3xl border-2 border-dashed border-slate-200 space-y-3">
             <span className="text-4xl block">📋</span>
             <h4 className="font-serif font-black text-blue-950 text-lg">

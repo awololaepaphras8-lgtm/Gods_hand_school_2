@@ -1,4 +1,4 @@
-import { Course, GradeLevel, TeacherAssignmentRole } from '../types';
+import { ClassTimetable, Course, ExamTimetable, GradeLevel, TeacherAssignmentRole } from '../types';
 
 /**
  * Normalizes a course or subject title so that redundant class suffixes
@@ -38,6 +38,253 @@ export function normalizeCourseName(rawName: string): string {
   }
 
   return rawName.trim();
+}
+
+const NON_SUBJECT_TIMETABLE_TERMS = new Set([
+  '',
+  '-',
+  '—',
+  '–',
+  'n/a',
+  'na',
+  'none',
+  'nil',
+  'break',
+  'short break',
+  'snack break',
+  'long break',
+  'long break & lunch',
+  'lunch',
+  'lunch break',
+  'rest',
+  'rest & play',
+  'play',
+  'play time',
+  'no exam',
+  'general revision',
+  'revision',
+  'assembly',
+  'morning assembly',
+  'friday assembly',
+  'devotion',
+  'morning devotion',
+  'dismissal',
+  'dismissal prep',
+  'closing',
+  'video & cartoons',
+  'club activities',
+  'sports & clubs',
+  'library period',
+  'weekly review',
+  'free period'
+]);
+
+/**
+ * Checks whether a timetable cell value is a break/activity placeholder rather than an academic subject.
+ */
+export function isNonSubjectTimetableSlot(rawSubject?: string | null): boolean {
+  if (!rawSubject) return true;
+  const trimmed = rawSubject.replace(/\s+/g, ' ').trim();
+  if (!trimmed) return true;
+  const lower = trimmed.toLowerCase();
+  if (NON_SUBJECT_TIMETABLE_TERMS.has(lower)) return true;
+  if (/\b(short break|snack break|long break|lunch break|no exam|rest & play|dismissal prep)\b/i.test(lower)) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Generates normalized grade lookup keys (supporting legacy/alias names such as Primary <-> Basic,
+ * SSS <-> SS, Commerce & Arts <-> Commerce and Arts, and level group keys).
+ */
+export function getGradeLookupAliases(grade: string): string[] {
+  const g = (grade || '').replace(/\s+/g, ' ').trim();
+  if (!g) return [];
+  const lower = g.toLowerCase();
+  const keys = new Set<string>([lower]);
+
+  // Basic <-> Primary
+  const basicMatch = lower.match(/^(?:basic|primary)\s*(\d+)$/i);
+  if (basicMatch) {
+    const num = basicMatch[1];
+    keys.add(`basic ${num}`);
+    keys.add(`basic${num}`);
+    keys.add(`primary ${num}`);
+    keys.add(`primary${num}`);
+    if (Number(num) >= 1 && Number(num) <= 5) {
+      keys.add('basic 1–5');
+      keys.add('basic 1-5');
+    }
+  }
+
+  // JSS 1-3
+  const jssMatch = lower.match(/^jss\s*(\d+)$/i);
+  if (jssMatch) {
+    const num = jssMatch[1];
+    keys.add(`jss ${num}`);
+    keys.add(`jss${num}`);
+    keys.add('jss 1–3');
+    keys.add('jss 1-3');
+  }
+
+  // SS / SSS 1-3 (both stream-specific and legacy)
+  const ssStreamMatch = lower.match(/^sss?\s*(\d+)\s*\((.+)\)$/i);
+  if (ssStreamMatch) {
+    const num = ssStreamMatch[1];
+    const stream = ssStreamMatch[2].replace(/\s*&\s*/g, ' and ').trim();
+    const streamAmp = stream.replace(/\band\b/g, '&');
+    keys.add(`ss ${num} (${stream})`);
+    keys.add(`ss${num} (${stream})`);
+    keys.add(`sss ${num} (${stream})`);
+    keys.add(`ss ${num} (${streamAmp})`);
+    keys.add(`ss${num} (${streamAmp})`);
+    keys.add(`sss ${num} (${streamAmp})`);
+    keys.add(`sss ${num}`);
+    keys.add(`ss ${num}`);
+    keys.add('ss 1–3');
+    keys.add('ss 1-3');
+  } else {
+    const ssPlainMatch = lower.match(/^sss?\s*(\d+)$/i);
+    if (ssPlainMatch) {
+      const num = ssPlainMatch[1];
+      keys.add(`ss ${num}`);
+      keys.add(`ss${num}`);
+      keys.add(`sss ${num}`);
+      keys.add(`sss${num}`);
+      keys.add(`ss ${num} (science)`);
+      keys.add(`ss ${num} (commerce and arts)`);
+      keys.add(`ss ${num} (commerce & arts)`);
+      keys.add('ss 1–3');
+      keys.add('ss 1-3');
+    }
+  }
+
+  // Prenursery / Pre-Nursery / Creche
+  if (/^cr[èe]che$/i.test(lower)) {
+    keys.add('crèche');
+    keys.add('creche');
+  }
+  const preMatch = lower.match(/^pre-?nursery\s*(\d+)$/i);
+  if (preMatch) {
+    keys.add(`prenursery ${preMatch[1]}`);
+    keys.add(`pre-nursery ${preMatch[1]}`);
+  }
+  const nursMatch = lower.match(/^nursery\s*(\d+)$/i);
+  if (nursMatch) {
+    keys.add(`nursery ${nursMatch[1]}`);
+  }
+
+  return Array.from(keys);
+}
+
+/**
+ * Extracts strictly the subjects present in the timetable for a single class/grade.
+ * Prioritizes Admin Exam Timetables (`examTimetables`) when subjects exist for that class,
+ * and falls back to the Weekly Class Timetable (`timetables`) if no exam timetable entries exist.
+ */
+export function getTimetableSubjectsForGrade(
+  grade: string,
+  examTimetables: ExamTimetable[] = [],
+  timetables: ClassTimetable[] = [],
+  term?: string
+): string[] {
+  const aliases = getGradeLookupAliases(grade);
+  if (aliases.length === 0) return [];
+  const aliasSet = new Set(aliases);
+  const normalizedTerm = (term || '').trim().toLowerCase();
+
+  const collectFromExamTables = (tables: ExamTimetable[]): string[] => {
+    const map = new Map<string, string>();
+    tables.forEach(tt => {
+      (tt.rows || []).forEach(row => {
+        if (row.isBreak) return;
+        const mapEntries = Object.entries(row.subjectsByGrade || {});
+        mapEntries.forEach(([colGrade, rawSubj]) => {
+          const colKey = (colGrade || '').replace(/\s+/g, ' ').trim().toLowerCase();
+          if (!aliasSet.has(colKey)) return;
+          if (isNonSubjectTimetableSlot(rawSubj)) return;
+          const clean = normalizeCourseName(rawSubj);
+          if (clean && !isNonSubjectTimetableSlot(clean)) {
+            const key = clean.toLowerCase();
+            if (!map.has(key)) map.set(key, clean);
+          }
+        });
+      });
+    });
+    return Array.from(map.values()).sort((a, b) => a.localeCompare(b));
+  };
+
+  // 1. Prefer exam timetables matching active/selected term; fallback to all exam timetables
+  const matchingTermExamTables = normalizedTerm
+    ? (examTimetables || []).filter(t => (t.term || '').trim().toLowerCase() === normalizedTerm)
+    : [];
+
+  const examFromTerm = collectFromExamTables(matchingTermExamTables);
+  if (examFromTerm.length > 0) {
+    return examFromTerm;
+  }
+
+  const examFromAll = collectFromExamTables(examTimetables || []);
+  if (examFromAll.length > 0) {
+    return examFromAll;
+  }
+
+  // 2. Fallback to Weekly Class Timetable if no exam timetable subjects exist for this class
+  const matchingGradeClassTables = (timetables || []).filter(tt => {
+    const ttKey = (tt.grade || '').replace(/\s+/g, ' ').trim().toLowerCase();
+    return aliasSet.has(ttKey);
+  });
+
+  const termFilteredClassTables = normalizedTerm
+    ? matchingGradeClassTables.filter(tt => (tt.term || '').trim().toLowerCase() === normalizedTerm)
+    : [];
+
+  const targetClassTables = termFilteredClassTables.length > 0 ? termFilteredClassTables : matchingGradeClassTables;
+
+  const classMap = new Map<string, string>();
+  targetClassTables.forEach(tt => {
+    (tt.periods || []).forEach(period => {
+      if (isNonSubjectTimetableSlot(period.subject)) return;
+      const clean = normalizeCourseName(period.subject);
+      if (clean && !isNonSubjectTimetableSlot(clean)) {
+        const key = clean.toLowerCase();
+        if (!classMap.has(key)) classMap.set(key, clean);
+      }
+    });
+  });
+
+  return Array.from(classMap.values()).sort((a, b) => a.localeCompare(b));
+}
+
+/**
+ * Computes deduplicated timetable subjects across multiple assigned classes/grades,
+ * along with the list of classes each subject belongs to in the timetable.
+ */
+export function getTimetableSubjectsForGrades(
+  grades: string[],
+  examTimetables: ExamTimetable[] = [],
+  timetables: ClassTimetable[] = [],
+  term?: string
+): { name: string; grades: GradeLevel[] }[] {
+  const map = new Map<string, { name: string; grades: GradeLevel[] }>();
+
+  (grades || []).forEach(grade => {
+    const subjects = getTimetableSubjectsForGrade(grade, examTimetables, timetables, term);
+    subjects.forEach(subj => {
+      const key = subj.toLowerCase();
+      if (!map.has(key)) {
+        map.set(key, { name: subj, grades: [grade as GradeLevel] });
+      } else {
+        const entry = map.get(key)!;
+        if (!entry.grades.includes(grade as GradeLevel)) {
+          entry.grades.push(grade as GradeLevel);
+        }
+      }
+    });
+  });
+
+  return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
 }
 
 export interface DistinctStaffCourse {

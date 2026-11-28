@@ -1,8 +1,8 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { GradeLevel, StudentAccount, StudentResult, Course, GradingCriterion } from '../types';
+import { GradeLevel, StudentAccount, StudentResult, Course, GradingCriterion, ClassTimetable, ExamTimetable } from '../types';
 import { DEFAULT_GRADING_CRITERIA } from '../constants';
 import { formatSubjectName } from '../utils/resultFeeService';
-import { getStaffAssignedCourses, normalizeCourseName } from '../utils/courseUtils';
+import { getTimetableSubjectsForGrade, normalizeCourseName } from '../utils/courseUtils';
 import { formatOrdinal } from '../utils/ranking';
 
 interface StaffBatchMarksheetProps {
@@ -12,6 +12,8 @@ interface StaffBatchMarksheetProps {
   allStudents: StudentAccount[];
   courses: Course[];
   results: StudentResult[];
+  timetables?: ClassTimetable[];
+  examTimetables?: ExamTimetable[];
   activeTerm?: string;
   gradingCriteria?: GradingCriterion[];
   onBatchSaveResults?: (results: StudentResult[]) => void;
@@ -40,10 +42,10 @@ interface SavedSessionState {
 export const StaffBatchMarksheet: React.FC<StaffBatchMarksheetProps> = ({
   teacherUsername,
   assignedGrades = [],
-  assignedSubjects = [],
   allStudents = [],
-  courses = [],
   results = [],
+  timetables = [],
+  examTimetables = [],
   activeTerm = 'First Term',
   gradingCriteria = DEFAULT_GRADING_CRITERIA,
   onBatchSaveResults,
@@ -54,23 +56,15 @@ export const StaffBatchMarksheet: React.FC<StaffBatchMarksheetProps> = ({
   // Default initial class selection
   const defaultGrade: GradeLevel = assignedGrades[0] || 'Primary 1';
 
-  // Courses strictly assigned to this staff member's class(es)
-  const staffClassCourses = useMemo(() => {
-    return getStaffAssignedCourses(courses, {
-      assignedGrades,
-      assignedSubjects
-    });
-  }, [courses, assignedGrades, assignedSubjects]);
+  const defaultTimetableSubjects = useMemo(() => {
+    return getTimetableSubjectsForGrade(defaultGrade, examTimetables, timetables, activeTerm);
+  }, [defaultGrade, examTimetables, timetables, activeTerm]);
 
-  const defaultSubject: string =
-    (assignedSubjects && assignedSubjects[0] ? normalizeCourseName(assignedSubjects[0]) : '') ||
-    staffClassCourses[0]?.name ||
-    'Mathematics';
+  const defaultSubject: string = defaultTimetableSubjects[0] || '';
 
   // State
   const [selectedGrade, setSelectedGrade] = useState<GradeLevel>(defaultGrade);
   const [selectedSubject, setSelectedSubject] = useState<string>(defaultSubject);
-  const [customSubject, setCustomSubject] = useState<string>('');
   const [selectedTerm, setSelectedTerm] = useState<string>(activeTerm);
   const [sheetMode, setSheetMode] = useState<'test_only' | 'full_sheet'>('full_sheet');
 
@@ -110,8 +104,7 @@ export const StaffBatchMarksheet: React.FC<StaffBatchMarksheetProps> = ({
           if (assignedGrades.length === 0 || assignedGrades.includes(parsed.grade)) {
             setSelectedGrade(parsed.grade);
           }
-          if (parsed.subject) setSelectedSubject(parsed.subject);
-          if (parsed.customSubject) setCustomSubject(parsed.customSubject);
+          if (parsed.subject && parsed.subject !== '__custom__') setSelectedSubject(parsed.subject);
           if (parsed.term) setSelectedTerm(parsed.term);
           if (parsed.mode) setSheetMode(parsed.mode);
           if (parsed.pageSize) setPageSize(parsed.pageSize);
@@ -138,37 +131,26 @@ export const StaffBatchMarksheet: React.FC<StaffBatchMarksheetProps> = ({
       .sort((a, b) => a.name.localeCompare(b.name));
   }, [allStudents, selectedGrade]);
 
-  // Deduplicated and class-filtered curriculum subjects strictly for selectedGrade
+  // Subjects strictly derived from the active class/exam timetable for selectedGrade
   const cleanClassCurriculumSubjects = useMemo(() => {
-    const map = new Map<string, string>();
+    return getTimetableSubjectsForGrade(selectedGrade, examTimetables, timetables, selectedTerm);
+  }, [selectedGrade, examTimetables, timetables, selectedTerm]);
 
-    const gradeSpecific = getStaffAssignedCourses(courses, {
-      assignedGrades: [selectedGrade],
-      assignedSubjects
-    });
-    gradeSpecific.forEach(c => {
-      const clean = normalizeCourseName(c.name);
-      if (clean) map.set(clean.toLowerCase(), clean);
-    });
-
-    if (map.size === 0) {
-      courses
-        .filter(c => c.grade === selectedGrade)
-        .forEach(c => {
-          const clean = normalizeCourseName(c.name);
-          if (clean) map.set(clean.toLowerCase(), clean);
-        });
+  // Ensure selectedSubject always belongs to the selected class's timetable
+  useEffect(() => {
+    if (cleanClassCurriculumSubjects.length === 0) {
+      if (selectedSubject !== '') setSelectedSubject('');
+      return;
     }
+    const isValid = cleanClassCurriculumSubjects.some(
+      s => s.toLowerCase() === selectedSubject.trim().toLowerCase()
+    );
+    if (!isValid) {
+      setSelectedSubject(cleanClassCurriculumSubjects[0]);
+    }
+  }, [cleanClassCurriculumSubjects, selectedSubject]);
 
-    (assignedSubjects || []).forEach(subj => {
-      const clean = normalizeCourseName(subj);
-      if (clean) map.set(clean.toLowerCase(), clean);
-    });
-
-    return Array.from(map.values()).sort((a, b) => a.localeCompare(b));
-  }, [courses, selectedGrade, assignedSubjects]);
-
-  const activeSubjectName = formatSubjectName(selectedSubject === '__custom__' ? customSubject.trim() : selectedSubject);
+  const activeSubjectName = selectedSubject ? formatSubjectName(selectedSubject) : '';
 
   const makeRowKey = (studentId: string) =>
     `${selectedGrade}::${activeSubjectName.toLowerCase()}::${selectedTerm}::${studentId}`;
@@ -218,7 +200,7 @@ export const StaffBatchMarksheet: React.FC<StaffBatchMarksheetProps> = ({
       const payload: SavedSessionState = {
         grade: selectedGrade,
         subject: selectedSubject,
-        customSubject,
+        customSubject: '',
         term: selectedTerm,
         mode: sheetMode,
         page,
@@ -618,12 +600,12 @@ export const StaffBatchMarksheet: React.FC<StaffBatchMarksheetProps> = ({
             </select>
           </div>
 
-          {/* Subject Selector */}
+          {/* Subject Selector (Strictly from Class Timetable) */}
           <div>
             <label className="text-[11px] font-black uppercase tracking-wider text-slate-600 mb-1.5 flex flex-wrap items-center justify-between gap-1">
-              <span>Assigned Subject *</span>
+              <span>Timetable Subject *</span>
               <span className="text-[10px] text-indigo-700 font-bold">
-                {cleanClassCurriculumSubjects.length} Available
+                {cleanClassCurriculumSubjects.length} In Timetable
               </span>
             </label>
             <select
@@ -631,22 +613,16 @@ export const StaffBatchMarksheet: React.FC<StaffBatchMarksheetProps> = ({
               onChange={(e) => setSelectedSubject(e.target.value)}
               className="min-h-[44px] w-full px-4 py-2.5 bg-slate-50 border-2 border-slate-200 rounded-2xl text-xs font-black text-blue-950 outline-none focus:bg-white focus:border-blue-900"
             >
-              {cleanClassCurriculumSubjects.map(subj => (
-                <option key={subj} value={subj}>
-                  {subj}
-                </option>
-              ))}
-              <option value="__custom__">➕ Type Custom Subject...</option>
+              {cleanClassCurriculumSubjects.length === 0 ? (
+                <option value="">-- No subjects in timetable for {selectedGrade} --</option>
+              ) : (
+                cleanClassCurriculumSubjects.map(subj => (
+                  <option key={subj} value={subj}>
+                    {subj}
+                  </option>
+                ))
+              )}
             </select>
-            {selectedSubject === '__custom__' && (
-              <input
-                type="text"
-                value={customSubject}
-                onChange={(e) => setCustomSubject(e.target.value)}
-                placeholder="Enter subject name..."
-                className="min-h-[44px] w-full mt-2 px-3 py-2 bg-yellow-50 border-2 border-yellow-400 rounded-xl text-xs font-black text-blue-950 outline-none"
-              />
-            )}
           </div>
 
           {/* Academic Term */}

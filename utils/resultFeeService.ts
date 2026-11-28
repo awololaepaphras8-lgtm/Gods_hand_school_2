@@ -1,4 +1,12 @@
-import { FeePayment, StudentAccount, SchoolBankAccountConfig, ResultCheckerFeeRecord } from '../types';
+import {
+  FeePayment,
+  StudentAccount,
+  StudentResult,
+  ResultPublishRequest,
+  SchoolBankAccountConfig,
+  ResultCheckerFeeRecord,
+  GradeLevel
+} from '../types';
 
 export const RESULT_FEE_AMOUNT_NAIRA = 1000;
 export const RESULT_FEE_AMOUNT_KOBO = 100000; // ₦1,000 in kobo
@@ -85,27 +93,115 @@ export const normalizeSessionKey = (session?: string): string => {
 };
 
 /**
- * Checks whether a student has paid the result checker fee specifically
- * for the requested academic term and session.
+ * Standardize class/grade label for robust dossier comparison
+ */
+export const normalizeGradeKey = (grade?: string): string => {
+  if (!grade) return '';
+  return grade.toLowerCase().trim().replace(/\s+/g, ' ');
+};
+
+/**
+ * Check if a StudentResult belongs to a given StudentAccount (matches by studentId or exact name)
+ */
+export const doesResultBelongToStudent = (result: StudentResult, student: StudentAccount): boolean => {
+  if (!result || !student) return false;
+  if (result.studentId && student.id && result.studentId.trim().toLowerCase() === student.id.trim().toLowerCase()) {
+    return true;
+  }
+  return (result.studentName || '').trim().toLowerCase() === (student.name || '').trim().toLowerCase();
+};
+
+/**
+ * Determine whether Admin has approved staff permission to broadcast results for a given (grade, term).
+ * Returns:
+ * - 'approved': Admin approved a ResultPublishRequest OR directly published/broadcast results for this (grade, term).
+ * - 'pending': Staff has submitted results & requested broadcast approval, awaiting Admin review.
+ * - 'rejected': Admin declined the broadcast request with feedback.
+ * - 'unreleased': Not yet submitted/published.
+ */
+export type BroadcastApprovalStatus = 'approved' | 'pending' | 'rejected' | 'unreleased';
+
+export const getBroadcastStatusForDossier = (
+  results: StudentResult[] = [],
+  publishRequests: ResultPublishRequest[] = [],
+  grade: string,
+  term: string
+): {
+  status: BroadcastApprovalStatus;
+  request?: ResultPublishRequest;
+  approvedBy?: string;
+  approvedAt?: string;
+  feedback?: string;
+} => {
+  const targetGradeNorm = normalizeGradeKey(grade);
+  const targetTermNorm = normalizeTermKey(term);
+
+  const matchingRequests = (publishRequests || []).filter(
+    req =>
+      normalizeGradeKey(req.grade) === targetGradeNorm &&
+      normalizeTermKey(req.term) === targetTermNorm
+  );
+
+  const matchingResults = (results || []).filter(
+    res =>
+      normalizeGradeKey(res.grade) === targetGradeNorm &&
+      normalizeTermKey(res.term) === targetTermNorm
+  );
+
+  const approvedReq = matchingRequests.find(req => req.status === 'approved');
+  const hasPublishedResult = matchingResults.some(res => res.published === true);
+
+  if (approvedReq || hasPublishedResult) {
+    return {
+      status: 'approved',
+      request: approvedReq,
+      approvedBy: approvedReq?.reviewedBy || 'School Administrator',
+      approvedAt: approvedReq?.reviewedAt
+    };
+  }
+
+  const pendingReq = matchingRequests.find(req => req.status === 'pending');
+  if (pendingReq) {
+    return {
+      status: 'pending',
+      request: pendingReq
+    };
+  }
+
+  const rejectedReq = matchingRequests.find(req => req.status === 'rejected');
+  if (rejectedReq) {
+    return {
+      status: 'rejected',
+      request: rejectedReq,
+      feedback: rejectedReq.adminFeedback
+    };
+  }
+
+  return { status: 'unreleased' };
+};
+
+/**
+ * Checks whether a student's result checker fee has been paid specifically
+ * for the requested class (grade), academic term, and session.
  *
- * Requirements:
- * 1. Checks matching student ID or Name
- * 2. Status must be 'confirmed' or 'paid'
- * 3. Type must be 'result_fee' or matching result clearance
- * 4. Matches requested Term
- * 5. Matches requested Academic Session
+ * One-time per term & class:
+ * - Once paid for e.g. (Primary 4, First Term), the parent can always come back
+ *   to view that Primary 4 First Term dossier even after the child is promoted to Primary 5.
+ * - Every new term (Second Term, Third Term, or a new class's term) requires a fresh ₦1,000 payment.
  */
 export const isTermResultFeePaid = (
   payments: FeePayment[],
   studentId: string,
   studentName: string,
   term: string = 'First Term',
-  session: string = '2025/2026 Academic Session'
+  session: string = '2025/2026 Academic Session',
+  targetGrade?: string
 ): boolean => {
   if (!payments || payments.length === 0) return false;
 
   const targetTermNorm = normalizeTermKey(term);
   const targetSessionNorm = normalizeSessionKey(session);
+  const targetGradeNorm = normalizeGradeKey(targetGrade);
   const cleanId = studentId.trim().toLowerCase();
   const cleanName = studentName.trim().toLowerCase();
 
@@ -130,11 +226,8 @@ export const isTermResultFeePaid = (
     if (!isResultPayment) return false;
 
     // 4. Term persistence match:
-    // If payment recorded a specific term, it must match the requested term.
-    // If payment has no term specified, default to matching current active term.
     const pTermNorm = normalizeTermKey(p.term || term);
-    const matchesTerm = pTermNorm === targetTermNorm;
-    if (!matchesTerm) return false;
+    if (pTermNorm !== targetTermNorm) return false;
 
     // 5. Session persistence match:
     if (p.session) {
@@ -142,6 +235,44 @@ export const isTermResultFeePaid = (
       if (pSessionNorm !== targetSessionNorm) return false;
     }
 
+    // 6. Class/grade scoping so past-class paid dossiers persist across promotions
+    // while new-class dossiers require their own per-term payment.
+    if (targetGradeNorm && p.grade) {
+      const pGradeNorm = normalizeGradeKey(p.grade);
+      if (pGradeNorm && pGradeNorm !== targetGradeNorm) return false;
+    }
+
+    return true;
+  });
+};
+
+/**
+ * Find matching result-fee payment records for a specific (student, term, session, targetGrade)
+ */
+export const getDossierResultFeePayments = (
+  payments: FeePayment[],
+  studentId: string,
+  studentName: string,
+  term: string = 'First Term',
+  session: string = '2025/2026 Academic Session',
+  targetGrade?: string
+): FeePayment[] => {
+  if (!payments || payments.length === 0) return [];
+  const targetTermNorm = normalizeTermKey(term);
+  const targetSessionNorm = normalizeSessionKey(session);
+  const targetGradeNorm = normalizeGradeKey(targetGrade);
+  const cleanId = studentId.trim().toLowerCase();
+  const cleanName = studentName.trim().toLowerCase();
+
+  return payments.filter(p => {
+    const matchesStudent =
+      (p.studentId && p.studentId.trim().toLowerCase() === cleanId) ||
+      (p.studentName && p.studentName.trim().toLowerCase() === cleanName);
+    if (!matchesStudent) return false;
+    if (p.type !== 'result_fee') return false;
+    if (p.term && normalizeTermKey(p.term) !== targetTermNorm) return false;
+    if (p.session && normalizeSessionKey(p.session) !== targetSessionNorm) return false;
+    if (targetGradeNorm && p.grade && normalizeGradeKey(p.grade) !== targetGradeNorm) return false;
     return true;
   });
 };
@@ -171,12 +302,14 @@ export const buildResultFeePaymentPayload = (
   transactionRef: string,
   payerName?: string,
   payerEmail?: string,
-  feeAmount: number = RESULT_FEE_AMOUNT_NAIRA
+  feeAmount: number = RESULT_FEE_AMOUNT_NAIRA,
+  targetGrade?: GradeLevel
 ): Omit<FeePayment, 'id' | 'date'> => {
+  const effectiveGrade = targetGrade || student.grade;
   return {
     studentId: student.id,
     studentName: student.name,
-    grade: student.grade,
+    grade: effectiveGrade,
     amount: feeAmount,
     amountPaid: feeAmount,
     amountRemaining: 0,
@@ -190,8 +323,8 @@ export const buildResultFeePaymentPayload = (
     bankName: 'Paystack Payment Gateway',
     payerName: payerName || `${student.name}'s Sponsor`,
     receiptFileName: `Paystack_Result_Pass_${transactionRef}.pdf`,
-    studentNote: `Paystack online payment of ₦${feeAmount.toLocaleString()} for ${student.name} • ${term} (${session}) Official Report Card Access. ${VACATION_HARD_COPY_ASSURANCE_NOTE}`,
-    adminNote: `Paystack Verified Transaction Ref: ${transactionRef}. Term-based clearance granted for ₦${feeAmount.toLocaleString()}.`,
+    studentNote: `Paystack online payment of ₦${feeAmount.toLocaleString()} for ${student.name} (${effectiveGrade}) • ${term} (${session}) Official Report Card Access. ${VACATION_HARD_COPY_ASSURANCE_NOTE}`,
+    adminNote: `Paystack Verified Transaction Ref: ${transactionRef}. Permanent clearance granted for ${effectiveGrade} • ${term} (${session}) — ₦${feeAmount.toLocaleString()}.`,
     reviewedAt: new Date().toISOString(),
     reviewedBy: 'Paystack Gateway Automated Clearance'
   };

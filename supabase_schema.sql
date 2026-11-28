@@ -268,7 +268,9 @@ CREATE TABLE IF NOT EXISTS public.user_pages_access (
   CONSTRAINT single_access_row CHECK (id = 1)
 );
 
--- 17. Class Timetables & Schedules (matches ClassTimetable)
+-- 17. Class & Exam Timetables (matches ClassTimetable & ExamTimetable)
+-- Class timetables store periods as a JSONB array; Exam timetables store
+-- grade = '__EXAM__::<id>' and periods = { "__isExamTimetable": true, ... }
 CREATE TABLE IF NOT EXISTS public.timetables (
   id TEXT PRIMARY KEY,
   grade TEXT NOT NULL,
@@ -823,6 +825,259 @@ EXCEPTION WHEN OTHERS THEN NULL;
 END $$;
 
 -- ==============================================================================
+-- TIMETABLE SUBJECT ENFORCEMENT FOR STAFF PANEL (CLASS & EXAM TIMETABLES)
+-- ==============================================================================
+
+-- Helper: Normalize class/grade aliases (Basic <-> Primary, SSS <-> SS, & <-> and)
+CREATE OR REPLACE FUNCTION public.get_grade_lookup_aliases(p_grade TEXT)
+RETURNS TEXT[] AS $$
+DECLARE
+  v_clean TEXT := lower(regexp_replace(COALESCE(p_grade, ''), '\s+', ' ', 'g'));
+  v_aliases TEXT[] := ARRAY[]::TEXT[];
+  v_num TEXT;
+  v_stream TEXT;
+BEGIN
+  v_clean := trim(v_clean);
+  IF v_clean = '' THEN
+    RETURN v_aliases;
+  END IF;
+
+  v_aliases := array_append(v_aliases, v_clean);
+
+  -- Basic <-> Primary
+  IF v_clean ~ '^(basic|primary)\s*[0-9]+$' THEN
+    v_num := regexp_replace(v_clean, '^(basic|primary)\s*([0-9]+)$', '\2');
+    v_aliases := v_aliases || ARRAY[
+      'basic ' || v_num, 'basic' || v_num,
+      'primary ' || v_num, 'primary' || v_num
+    ];
+    IF v_num::INT BETWEEN 1 AND 5 THEN
+      v_aliases := v_aliases || ARRAY['basic 1–5', 'basic 1-5'];
+    END IF;
+  END IF;
+
+  -- JSS 1-3
+  IF v_clean ~ '^jss\s*[0-9]+$' THEN
+    v_num := regexp_replace(v_clean, '^jss\s*([0-9]+)$', '\1');
+    v_aliases := v_aliases || ARRAY['jss ' || v_num, 'jss' || v_num, 'jss 1–3', 'jss 1-3'];
+  END IF;
+
+  -- SS / SSS with or without stream
+  IF v_clean ~ '^sss?\s*[0-9]+\s*\(.+\)$' THEN
+    v_num := regexp_replace(v_clean, '^sss?\s*([0-9]+)\s*\((.+)\)$', '\1');
+    v_stream := trim(regexp_replace(regexp_replace(v_clean, '^sss?\s*([0-9]+)\s*\((.+)\)$', '\2'), '\s*&\s*', ' and ', 'g'));
+    v_aliases := v_aliases || ARRAY[
+      'ss ' || v_num || ' (' || v_stream || ')',
+      'ss' || v_num || ' (' || v_stream || ')',
+      'sss ' || v_num || ' (' || v_stream || ')',
+      'ss ' || v_num || ' (' || replace(v_stream, ' and ', ' & ') || ')',
+      'sss ' || v_num,
+      'ss ' || v_num,
+      'ss 1–3',
+      'ss 1-3'
+    ];
+  ELSIF v_clean ~ '^sss?\s*[0-9]+$' THEN
+    v_num := regexp_replace(v_clean, '^sss?\s*([0-9]+)$', '\1');
+    v_aliases := v_aliases || ARRAY[
+      'ss ' || v_num, 'ss' || v_num, 'sss ' || v_num, 'sss' || v_num,
+      'ss ' || v_num || ' (science)',
+      'ss ' || v_num || ' (commerce and arts)',
+      'ss ' || v_num || ' (commerce & arts)',
+      'ss 1–3', 'ss 1-3'
+    ];
+  END IF;
+
+  -- Pre-Nursery / Creche
+  IF v_clean ~ '^cr[èe]che$' THEN
+    v_aliases := v_aliases || ARRAY['crèche', 'creche'];
+  ELSIF v_clean ~ '^pre-?nursery\s*[0-9]+$' THEN
+    v_num := regexp_replace(v_clean, '^pre-?nursery\s*([0-9]+)$', '\1');
+    v_aliases := v_aliases || ARRAY['prenursery ' || v_num, 'pre-nursery ' || v_num];
+  END IF;
+
+  RETURN ARRAY(SELECT DISTINCT unnest(v_aliases));
+END;
+$$ LANGUAGE plpgsql IMMUTABLE;
+
+-- Helper: Filter out break/placeholder timetable entries
+CREATE OR REPLACE FUNCTION public.is_academic_timetable_subject(p_subject TEXT)
+RETURNS BOOLEAN AS $$
+DECLARE
+  v_clean TEXT := lower(trim(regexp_replace(COALESCE(p_subject, ''), '\s+', ' ', 'g')));
+BEGIN
+  IF v_clean IN (
+    '', '-', '—', '–', 'n/a', 'na', 'none', 'nil',
+    'break', 'short break', 'snack break', 'long break', 'long break & lunch',
+    'lunch', 'lunch break', 'rest', 'rest & play', 'play', 'play time',
+    'no exam', 'general revision', 'revision', 'assembly', 'morning assembly',
+    'friday assembly', 'devotion', 'morning devotion', 'dismissal', 'dismissal prep',
+    'closing', 'video & cartoons', 'club activities', 'sports & clubs',
+    'library period', 'weekly review', 'free period'
+  ) THEN
+    RETURN FALSE;
+  END IF;
+  RETURN TRUE;
+END;
+$$ LANGUAGE plpgsql IMMUTABLE;
+
+-- View: All academic subjects extracted from Exam Timetables and Class Timetables
+CREATE OR REPLACE VIEW public.v_class_timetable_subjects AS
+WITH exam_subjects AS (
+  SELECT DISTINCT
+    kv.key AS grade,
+    t.term,
+    trim(regexp_replace(kv.value, '\s+', ' ', 'g')) AS subject,
+    'exam_timetable'::TEXT AS source
+  FROM public.timetables t,
+       jsonb_array_elements(COALESCE(t.periods->'rows', '[]'::jsonb)) AS r,
+       jsonb_each_text(COALESCE(r->'subjectsByGrade', '{}'::jsonb)) AS kv
+  WHERE t.grade LIKE '__EXAM__::%'
+    AND COALESCE((r->>'isBreak')::boolean, false) = false
+    AND public.is_academic_timetable_subject(kv.value)
+),
+class_subjects AS (
+  SELECT DISTINCT
+    t.grade,
+    t.term,
+    trim(regexp_replace(p->>'subject', '\s+', ' ', 'g')) AS subject,
+    'class_timetable'::TEXT AS source
+  FROM public.timetables t,
+       jsonb_array_elements(
+         CASE WHEN jsonb_typeof(t.periods) = 'array' THEN t.periods ELSE '[]'::jsonb END
+       ) AS p
+  WHERE t.grade NOT LIKE '__EXAM__::%'
+    AND public.is_academic_timetable_subject(p->>'subject')
+)
+SELECT grade, term, subject, source FROM exam_subjects
+UNION ALL
+SELECT grade, term, subject, source FROM class_subjects;
+
+-- RPC: Return strictly the subjects in the timetable for a single class (Exam Timetable prioritized over Class Timetable)
+CREATE OR REPLACE FUNCTION public.get_timetable_subjects_for_grade(
+  p_grade TEXT,
+  p_term TEXT DEFAULT NULL
+)
+RETURNS TABLE(subject TEXT, source TEXT, term TEXT) AS $$
+DECLARE
+  v_aliases TEXT[] := public.get_grade_lookup_aliases(p_grade);
+  v_term TEXT := NULLIF(lower(trim(COALESCE(p_term, ''))), '');
+  v_has_exam BOOLEAN := FALSE;
+BEGIN
+  IF array_length(v_aliases, 1) IS NULL THEN
+    RETURN;
+  END IF;
+
+  -- Check term-matched exam timetable subjects first
+  SELECT EXISTS (
+    SELECT 1 FROM public.v_class_timetable_subjects v
+    WHERE v.source = 'exam_timetable'
+      AND lower(trim(v.grade)) = ANY(v_aliases)
+      AND (v_term IS NULL OR lower(trim(v.term)) = v_term)
+  ) INTO v_has_exam;
+
+  IF v_has_exam THEN
+    RETURN QUERY
+    SELECT DISTINCT ON (lower(v.subject))
+      v.subject,
+      v.source,
+      v.term
+    FROM public.v_class_timetable_subjects v
+    WHERE v.source = 'exam_timetable'
+      AND lower(trim(v.grade)) = ANY(v_aliases)
+      AND (v_term IS NULL OR lower(trim(v.term)) = v_term)
+    ORDER BY lower(v.subject), v.subject;
+    RETURN;
+  END IF;
+
+  -- Fallback to any-term exam timetable if term-specific exam timetable is empty
+  IF v_term IS NOT NULL THEN
+    SELECT EXISTS (
+      SELECT 1 FROM public.v_class_timetable_subjects v
+      WHERE v.source = 'exam_timetable'
+        AND lower(trim(v.grade)) = ANY(v_aliases)
+    ) INTO v_has_exam;
+
+    IF v_has_exam THEN
+      RETURN QUERY
+      SELECT DISTINCT ON (lower(v.subject))
+        v.subject,
+        v.source,
+        v.term
+      FROM public.v_class_timetable_subjects v
+      WHERE v.source = 'exam_timetable'
+        AND lower(trim(v.grade)) = ANY(v_aliases)
+      ORDER BY lower(v.subject), v.subject;
+      RETURN;
+    END IF;
+  END IF;
+
+  -- Fallback to weekly class timetable subjects
+  RETURN QUERY
+  SELECT DISTINCT ON (lower(v.subject))
+    v.subject,
+    v.source,
+    v.term
+  FROM public.v_class_timetable_subjects v
+  WHERE v.source = 'class_timetable'
+    AND lower(trim(v.grade)) = ANY(v_aliases)
+    AND (
+      v_term IS NULL
+      OR lower(trim(v.term)) = v_term
+      OR NOT EXISTS (
+        SELECT 1 FROM public.v_class_timetable_subjects v2
+        WHERE v2.source = 'class_timetable'
+          AND lower(trim(v2.grade)) = ANY(v_aliases)
+          AND lower(trim(v2.term)) = v_term
+      )
+    )
+  ORDER BY lower(v.subject), v.subject;
+END;
+$$ LANGUAGE plpgsql STABLE SECURITY DEFINER;
+
+-- RPC: Return strictly the timetable subjects for a staff member's assigned class(es)
+CREATE OR REPLACE FUNCTION public.get_staff_timetable_subjects(
+  p_teacher_username TEXT,
+  p_grade TEXT DEFAULT NULL,
+  p_term TEXT DEFAULT NULL
+)
+RETURNS TABLE(grade TEXT, subject TEXT, source TEXT, term TEXT) AS $$
+DECLARE
+  v_assigned_grades TEXT[];
+BEGIN
+  SELECT ta.assigned_grades INTO v_assigned_grades
+  FROM public.teacher_accounts ta
+  WHERE lower(trim(ta.username)) = lower(trim(COALESCE(p_teacher_username, '')))
+  LIMIT 1;
+
+  IF p_grade IS NOT NULL AND trim(p_grade) <> '' THEN
+    IF v_assigned_grades IS NOT NULL AND array_length(v_assigned_grades, 1) > 0 THEN
+      IF NOT EXISTS (
+        SELECT 1 FROM unnest(v_assigned_grades) ag
+        WHERE lower(trim(ag)) = ANY(public.get_grade_lookup_aliases(p_grade))
+      ) THEN
+        RETURN;
+      END IF;
+    END IF;
+
+    RETURN QUERY
+    SELECT p_grade AS grade, s.subject, s.source, s.term
+    FROM public.get_timetable_subjects_for_grade(p_grade, p_term) s;
+    RETURN;
+  END IF;
+
+  IF v_assigned_grades IS NULL OR array_length(v_assigned_grades, 1) IS NULL THEN
+    RETURN;
+  END IF;
+
+  RETURN QUERY
+  SELECT g.grade_name AS grade, s.subject, s.source, s.term
+  FROM unnest(v_assigned_grades) AS g(grade_name)
+  CROSS JOIN LATERAL public.get_timetable_subjects_for_grade(g.grade_name, p_term) s
+  ORDER BY g.grade_name, s.subject;
+END;
+$$ LANGUAGE plpgsql STABLE SECURITY DEFINER;
+
+-- ==============================================================================
 -- PHASE 6: ROW LEVEL SECURITY & POLICIES
 -- ==============================================================================
 
@@ -843,6 +1098,7 @@ ALTER TABLE public.school_calendar ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.result_publish_requests ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.timed_staff_delegations ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.user_pages_access ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.timetables ENABLE ROW LEVEL SECURITY;
 
 -- Grant schema permissions so Supabase PostgREST clients can query
 GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { StudentAccount, FeePayment } from '../types';
+import { StudentAccount, FeePayment, GradeLevel } from '../types';
 import { 
   RESULT_FEE_AMOUNT_NAIRA, 
   RESULT_FEE_AMOUNT_KOBO, 
@@ -15,6 +15,7 @@ interface PaystackResultFeeModalProps {
   student: StudentAccount;
   term: string;
   session?: string;
+  targetGrade?: GradeLevel;
   payerName?: string;
   payerEmail?: string;
   onSuccess: (paymentRecord: Omit<FeePayment, 'id' | 'date'>) => void;
@@ -28,6 +29,7 @@ export const PaystackResultFeeModal: React.FC<PaystackResultFeeModalProps> = ({
   student,
   term,
   session = '2025/2026 Academic Session',
+  targetGrade,
   payerName,
   payerEmail,
   onSuccess,
@@ -42,6 +44,7 @@ export const PaystackResultFeeModal: React.FC<PaystackResultFeeModalProps> = ({
 
   if (!isOpen) return null;
 
+  const effectiveGrade = targetGrade || student.grade;
   const finalFeeAmount = feeAmount && feeAmount > 0 ? feeAmount : RESULT_FEE_AMOUNT_NAIRA;
   const finalFeeKobo = finalFeeAmount * 100;
 
@@ -58,7 +61,7 @@ export const PaystackResultFeeModal: React.FC<PaystackResultFeeModalProps> = ({
       custom_fields: [
         { display_name: "Student Name", variable_name: "student_name", value: student.name },
         { display_name: "Student ID", variable_name: "student_id", value: student.id },
-        { display_name: "Academic Class", variable_name: "grade", value: student.grade },
+        { display_name: "Academic Class", variable_name: "grade", value: effectiveGrade },
         { display_name: "Academic Term", variable_name: "term", value: term },
         { display_name: "Academic Session", variable_name: "session", value: session },
         { display_name: "Payer Name", variable_name: "payer_name", value: customPayerName },
@@ -77,7 +80,8 @@ export const PaystackResultFeeModal: React.FC<PaystackResultFeeModalProps> = ({
       confirmedRef,
       customPayerName,
       customEmail,
-      finalFeeAmount
+      finalFeeAmount,
+      effectiveGrade
     );
 
     setTimeout(() => {
@@ -97,7 +101,8 @@ export const PaystackResultFeeModal: React.FC<PaystackResultFeeModalProps> = ({
       simulatedRef,
       customPayerName || 'Direct Verification',
       customEmail,
-      finalFeeAmount
+      finalFeeAmount,
+      effectiveGrade
     );
 
     setTimeout(() => {
@@ -142,7 +147,7 @@ export const PaystackResultFeeModal: React.FC<PaystackResultFeeModalProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-[10px] font-black uppercase text-blue-900 tracking-wider">Candidate Dossier</span>
             <span className="px-2.5 py-0.5 bg-blue-900 text-yellow-300 font-black text-[10px] rounded-full uppercase shrink-0">
-              {student.grade}
+              {effectiveGrade}
             </span>
           </div>
 

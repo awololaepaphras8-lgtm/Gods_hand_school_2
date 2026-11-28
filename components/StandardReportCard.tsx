@@ -1,8 +1,8 @@
-import React, { useRef, useState } from 'react';
-import { StudentAccount, StudentResult } from '../types';
+import React, { useEffect, useState } from 'react';
+import { GradeLevel, StudentAccount, StudentResult } from '../types';
 import { QRCodeSVG } from 'qrcode.react';
 import { computeClassRankings } from '../utils/ranking';
-import { formatSubjectName } from '../utils/resultFeeService';
+import { formatSubjectName, normalizeGradeKey } from '../utils/resultFeeService';
 import { OFFICIAL_SCHOOL_DOMAIN } from '../constants';
 
 interface StandardReportCardProps {
@@ -13,6 +13,7 @@ interface StandardReportCardProps {
   classPosition?: string;
   term?: string;
   session?: string;
+  reportGrade?: GradeLevel;
   onClose?: () => void;
   showControls?: boolean;
 }
@@ -25,6 +26,7 @@ export const StandardReportCard: React.FC<StandardReportCardProps> = ({
   classPosition,
   term = 'First Term',
   session = '2025/2026 Academic Session',
+  reportGrade,
   onClose,
   showControls = true,
 }) => {
@@ -32,10 +34,17 @@ export const StandardReportCard: React.FC<StandardReportCardProps> = ({
   const [showDownloadGuidance, setShowDownloadGuidance] = useState<boolean>(false);
   const [linkCopied, setLinkCopied] = useState<boolean>(false);
 
-  // Filter results for active term
+  useEffect(() => {
+    setActiveTerm(term === 'all' ? 'First Term' : term);
+  }, [term]);
+
+  const effectiveGrade: GradeLevel = reportGrade || results[0]?.grade || student.grade;
+
+  // Filter results for active term & report grade
   const termResults = results.filter(
-    r => r.term.toLowerCase() === activeTerm.toLowerCase() ||
-      (activeTerm === 'All Terms' && true)
+    r =>
+      (r.term.toLowerCase() === activeTerm.toLowerCase() || activeTerm === 'All Terms') &&
+      (!effectiveGrade || !r.grade || normalizeGradeKey(r.grade) === normalizeGradeKey(effectiveGrade))
   );
 
   // Fallback results if none exist yet to showcase standard report card structure
@@ -47,13 +56,13 @@ export const StandardReportCard: React.FC<StandardReportCardProps> = ({
   const averageScore = displayResults.length > 0 ? (totalScore / displayResults.length).toFixed(1) : '0';
   const averageNum = parseFloat(averageScore);
 
-  // Compute student position in class
+  // Compute student position in class (scoped to effectiveGrade so historical archives stay accurate after promotion)
   const classResultsPool = allResults || results;
   const classStudentsPool = allStudents && allStudents.length > 0 ? allStudents : [student];
-  const rankingsMap = computeClassRankings(classResultsPool, classStudentsPool, student.grade, activeTerm);
-  const studentRank = rankingsMap.get(student.id);
+  const rankingsMap = computeClassRankings(classResultsPool, classStudentsPool, effectiveGrade, activeTerm);
+  const studentRank = rankingsMap.get(student.id) || rankingsMap.get(student.name.trim().toLowerCase());
   const displayPosition = classPosition || studentRank?.positionOrdinal || '1st';
-  const totalInClass = studentRank?.totalStudentsInClass || classStudentsPool.filter(s => s.grade === student.grade).length || 1;
+  const totalInClass = studentRank?.totalStudentsInClass || classStudentsPool.filter(s => s.grade === effectiveGrade).length || 1;
 
   // Grading helper
   const getGradeInfo = (score: number) => {
@@ -263,8 +272,13 @@ export const StandardReportCard: React.FC<StandardReportCardProps> = ({
             <div>
               <span className="block text-[9px] font-black uppercase tracking-wider text-slate-400">Class / Grade Level:</span>
               <span className="font-black text-indigo-900 bg-indigo-50 px-2 py-0.5 rounded border border-indigo-200 inline-block break-words">
-                {student.grade}
+                {effectiveGrade}
               </span>
+              {normalizeGradeKey(effectiveGrade) !== normalizeGradeKey(student.grade) && (
+                <span className="block text-[9px] font-bold text-slate-500 mt-0.5">
+                  Current Class: {student.grade}
+                </span>
+              )}
             </div>
             <div>
               <span className="block text-[9px] font-black uppercase tracking-wider text-slate-400">Academic Session:</span>

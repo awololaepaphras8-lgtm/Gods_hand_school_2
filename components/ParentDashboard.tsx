@@ -10,14 +10,25 @@ import {
   PaymentType,
   Announcement,
   SchoolBankAccountConfig,
-  ResultCheckerFeeRecord
+  ResultCheckerFeeRecord,
+  ResultPublishRequest,
+  ExamTimetable
 } from '../types';
 import { GRADE_GROUPS, DEFAULT_BANK_ACCOUNT_CONFIG } from '../constants';
 import { QRCodeSVG } from 'qrcode.react';
 import { StandardReportCard } from './StandardReportCard';
 import { StudentPhotoUploadModal } from './StudentPhotoUploadModal';
 import { PaystackResultFeeModal } from './PaystackResultFeeModal';
-import { isTermResultFeePaid, getResultFeeAmount, formatSubjectName, VACATION_HARD_COPY_ASSURANCE_NOTE } from '../utils/resultFeeService';
+import {
+  isTermResultFeePaid,
+  getResultFeeAmount,
+  formatSubjectName,
+  VACATION_HARD_COPY_ASSURANCE_NOTE,
+  getBroadcastStatusForDossier,
+  doesResultBelongToStudent,
+  normalizeGradeKey,
+  normalizeTermKey
+} from '../utils/resultFeeService';
 import { downloadQrCodeImage } from '../utils/exportService';
 import { generateSecureTempPassword } from '../utils/authSecurity';
 import { computeClassRankings, computeSubjectRankings, formatOrdinal } from '../utils/ranking';
@@ -29,6 +40,7 @@ interface ParentDashboardProps {
   payments: FeePayment[];
   attendance: AttendanceRecord[];
   results: StudentResult[];
+  resultPublishRequests?: ResultPublishRequest[];
   calendar?: string;
   announcements?: Announcement[];
   onAddExistingChild: (studentId: string) => boolean;
@@ -38,11 +50,13 @@ interface ParentDashboardProps {
   onSimulateGateScan: (studentId: string) => void;
   onLogout: () => void;
   onGoToReceipts?: () => void;
+  onOpenResultChecker?: () => void;
   onMessageTeacher?: (studentId?: string, grade?: GradeLevel) => void;
   onGoToCommunity?: () => void;
   onUpdateChildPhoto?: (studentId: string, photoBase64: string) => void;
   bankAccountConfig?: SchoolBankAccountConfig;
   resultCheckerFees?: ResultCheckerFeeRecord[];
+  examTimetables?: ExamTimetable[];
 }
 
 export const ParentDashboard: React.FC<ParentDashboardProps> = ({
@@ -52,6 +66,7 @@ export const ParentDashboard: React.FC<ParentDashboardProps> = ({
   payments,
   attendance,
   results,
+  resultPublishRequests = [],
   calendar,
   announcements = [],
   onAddExistingChild,
@@ -61,11 +76,13 @@ export const ParentDashboard: React.FC<ParentDashboardProps> = ({
   onSimulateGateScan,
   onLogout,
   onGoToReceipts,
+  onOpenResultChecker,
   onMessageTeacher,
   onGoToCommunity,
   onUpdateChildPhoto,
   bankAccountConfig = DEFAULT_BANK_ACCOUNT_CONFIG,
-  resultCheckerFees
+  resultCheckerFees,
+  examTimetables = []
 }) => {
   const activeBank = bankAccountConfig || DEFAULT_BANK_ACCOUNT_CONFIG;
   const today = new Date().toLocaleDateString();
@@ -114,15 +131,19 @@ export const ParentDashboard: React.FC<ParentDashboardProps> = ({
   const [selectedReportTerm, setSelectedReportTerm] = useState<string>('First Term');
   const activeSession = '2025/2026 Academic Session';
 
-  // Check if ₦1,000 result clearance fee has been confirmed for a child with term-based persistence
-  const isReportCardPaid = (child: StudentAccount, term: string = selectedReportTerm): boolean => {
-    return isTermResultFeePaid(payments, child.id, child.name, term, activeSession);
+  // Check if ₦1,000 result clearance fee has been confirmed for a child's specific class & term
+  const isReportCardPaid = (child: StudentAccount, term: string = selectedReportTerm, gradeOverride?: GradeLevel): boolean => {
+    return isTermResultFeePaid(payments, child.id, child.name, term, activeSession, gradeOverride || child.grade);
   };
 
   const handleOpenReportCard = (child: StudentAccount, term?: string) => {
     const targetTerm = term || selectedReportTerm || child.activeTerm || 'First Term';
     setSelectedReportTerm(targetTerm);
-    if (isReportCardPaid(child, targetTerm)) {
+    const broadcastCheck = getBroadcastStatusForDossier(results, resultPublishRequests, child.grade, targetTerm);
+    if (broadcastCheck.status !== 'approved') {
+      return;
+    }
+    if (isReportCardPaid(child, targetTerm, child.grade)) {
       setSelectedChildForReport(child);
     } else {
       setShowPaystackModalForChild(child);
@@ -804,24 +825,54 @@ export const ParentDashboard: React.FC<ParentDashboardProps> = ({
                       <option value="Third Term">Third Term</option>
                     </select>
 
-                    {/* Official Report Card Button with Paystack Dynamic Fee Clearance Check */}
-                    <button
-                      type="button"
-                      onClick={() => handleOpenReportCard(activeChild, selectedReportTerm)}
-                      className={`min-h-[44px] px-4 py-2 rounded-xl font-black text-xs uppercase tracking-wider transition-all shadow-md flex items-center gap-2 active:scale-95 text-left break-words whitespace-normal ${
-                        isReportCardPaid(activeChild, selectedReportTerm)
-                          ? 'bg-yellow-400 hover:bg-yellow-300 text-blue-950 border border-yellow-500'
-                          : 'bg-gradient-to-r from-emerald-600 to-teal-700 hover:from-emerald-500 hover:to-teal-600 text-white'
-                      }`}
-                      title={isReportCardPaid(activeChild, selectedReportTerm) ? `View official ${selectedReportTerm} report card PDF` : `Pay ₦${getResultFeeAmount(bankAccountConfig, resultCheckerFees, selectedReportTerm, activeSession).toLocaleString()} via Paystack to unlock ${selectedReportTerm} report card dossier`}
-                    >
-                      <span className="shrink-0">{isReportCardPaid(activeChild, selectedReportTerm) ? '📄' : '💳'}</span>
-                      <span>
-                        {isReportCardPaid(activeChild, selectedReportTerm) 
-                          ? `${selectedReportTerm} Report Card (Unlocked)` 
-                          : `Pay ₦${getResultFeeAmount(bankAccountConfig, resultCheckerFees, selectedReportTerm, activeSession).toLocaleString()} to Unlock ${selectedReportTerm} (Paystack)`}
-                      </span>
-                    </button>
+                    {(() => {
+                      const activeBroadcast = getBroadcastStatusForDossier(results, resultPublishRequests, activeChild.grade, selectedReportTerm);
+                      const isBroadcastReady = activeBroadcast.status === 'approved';
+                      const isPaid = isReportCardPaid(activeChild, selectedReportTerm, activeChild.grade);
+
+                      return (
+                        <>
+                          {onOpenResultChecker && (
+                            <button
+                              type="button"
+                              onClick={onOpenResultChecker}
+                              className="min-h-[44px] px-4 py-2 bg-blue-900 hover:bg-blue-800 text-yellow-300 rounded-xl font-black text-xs uppercase tracking-wider transition-all shadow-md"
+                            >
+                              📜 Open Result Checker & Class Archives →
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            disabled={!isBroadcastReady}
+                            onClick={() => handleOpenReportCard(activeChild, selectedReportTerm)}
+                            className={`min-h-[44px] px-4 py-2 rounded-xl font-black text-xs uppercase tracking-wider transition-all shadow-md flex items-center gap-2 text-left break-words whitespace-normal ${
+                              !isBroadcastReady
+                                ? 'bg-slate-200 text-slate-500 cursor-not-allowed'
+                                : isPaid
+                                  ? 'bg-yellow-400 hover:bg-yellow-300 text-blue-950 border border-yellow-500 active:scale-95'
+                                  : 'bg-gradient-to-r from-emerald-600 to-teal-700 hover:from-emerald-500 hover:to-teal-600 text-white active:scale-95'
+                            }`}
+                            title={
+                              !isBroadcastReady
+                                ? `Awaiting Admin approval to broadcast ${selectedReportTerm} results for ${activeChild.grade}`
+                                : isPaid
+                                  ? `View official ${selectedReportTerm} report card PDF`
+                                  : `Pay ₦${getResultFeeAmount(bankAccountConfig, resultCheckerFees, selectedReportTerm, activeSession).toLocaleString()} via Paystack to unlock ${selectedReportTerm} report card dossier`
+                            }
+                          >
+                            <span className="shrink-0">{!isBroadcastReady ? '⏳' : isPaid ? '📄' : '💳'}</span>
+                            <span>
+                              {!isBroadcastReady
+                                ? `Awaiting Admin Broadcast (${selectedReportTerm})`
+                                : isPaid
+                                  ? `${selectedReportTerm} Report Card (Unlocked)`
+                                  : `Pay ₦${getResultFeeAmount(bankAccountConfig, resultCheckerFees, selectedReportTerm, activeSession).toLocaleString()} to Unlock ${selectedReportTerm} (Paystack)`}
+                            </span>
+                          </button>
+                        </>
+                      );
+                    })()}
                   </div>
                 </div>
 
@@ -899,20 +950,83 @@ export const ParentDashboard: React.FC<ParentDashboardProps> = ({
                 </div>
 
                 {(() => {
-                  const childResults = results.filter(r => 
-                    r.studentName.toLowerCase().trim() === activeChild.name.toLowerCase().trim()
+                  const broadcastCheck = getBroadcastStatusForDossier(results, resultPublishRequests, activeChild.grade, selectedReportTerm);
+                  const isBroadcastReady = broadcastCheck.status === 'approved';
+                  const isPaid = isReportCardPaid(activeChild, selectedReportTerm, activeChild.grade);
+
+                  if (!isBroadcastReady) {
+                    return (
+                      <div className="p-6 sm:p-8 text-center bg-slate-50 rounded-2xl border-2 border-slate-200 space-y-3">
+                        <div className="text-3xl">⏳</div>
+                        <h4 className="font-serif font-black text-blue-950 text-sm">
+                          {activeChild.grade} • {selectedReportTerm} Awaiting Admin Broadcast Permission
+                        </h4>
+                        <p className="text-xs text-slate-600 font-medium max-w-xl mx-auto">
+                          Once the School Administrator approves staff permission to broadcast {activeChild.grade} ({selectedReportTerm}) results, you can pay ₦{getResultFeeAmount(bankAccountConfig, resultCheckerFees, selectedReportTerm, activeSession).toLocaleString()} to unlock and view them anytime.
+                        </p>
+                        {onOpenResultChecker && (
+                          <button
+                            type="button"
+                            onClick={onOpenResultChecker}
+                            className="min-h-[44px] px-4 py-2 bg-blue-900 hover:bg-blue-800 text-yellow-300 rounded-xl text-xs font-black uppercase tracking-wider shadow"
+                          >
+                            View Past Unlocked Class Results in Result Checker →
+                          </button>
+                        )}
+                      </div>
+                    );
+                  }
+
+                  if (!isPaid) {
+                    const feeAmt = getResultFeeAmount(bankAccountConfig, resultCheckerFees, selectedReportTerm, activeSession);
+                    return (
+                      <div className="p-6 sm:p-8 text-center bg-amber-50 rounded-2xl border-2 border-yellow-400 space-y-3">
+                        <div className="text-3xl">🔒</div>
+                        <h4 className="font-serif font-black text-blue-950 text-sm">
+                          Broadcast Approved — Pay ₦{feeAmt.toLocaleString()} to Unlock {selectedReportTerm} Results
+                        </h4>
+                        <p className="text-xs text-amber-900 font-medium max-w-xl mx-auto">
+                          Staff results for {activeChild.grade} ({selectedReportTerm}) have been released by Admin. Pay the one-time ₦{feeAmt.toLocaleString()} term clearance fee to view scores and keep permanent access across future classes.
+                        </p>
+                        <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => handleOpenReportCard(activeChild, selectedReportTerm)}
+                            className="min-h-[44px] px-5 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-black uppercase tracking-wider shadow"
+                          >
+                            ⚡ Pay ₦{feeAmt.toLocaleString()} & Unlock Now
+                          </button>
+                          {onOpenResultChecker && (
+                            <button
+                              type="button"
+                              onClick={onOpenResultChecker}
+                              className="min-h-[44px] px-4 py-2.5 bg-blue-900 hover:bg-blue-800 text-yellow-300 rounded-xl text-xs font-black uppercase tracking-wider shadow"
+                            >
+                              Open Result Checker & Archives →
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  }
+
+                  const childResults = results.filter(
+                    r =>
+                      doesResultBelongToStudent(r, activeChild) &&
+                      normalizeGradeKey(r.grade) === normalizeGradeKey(activeChild.grade) &&
+                      normalizeTermKey(r.term) === normalizeTermKey(selectedReportTerm)
                   );
 
                   if (childResults.length === 0) {
                     return (
                       <div className="p-8 text-center bg-slate-50 rounded-2xl border border-slate-200 text-slate-400 text-xs font-bold">
-                        No academic scores recorded for {activeChild.name} yet. Teachers and administrators are actively uploading test and examination marks.
+                        No academic scores recorded for {activeChild.name} in {activeChild.grade} ({selectedReportTerm}) yet.
                       </div>
                     );
                   }
 
                   // Compute overall class position
-                  const classStandingMap = computeClassRankings(results, allStudents, activeChild.grade, childResults[0]?.term || 'First Term');
+                  const classStandingMap = computeClassRankings(results, allStudents, activeChild.grade, selectedReportTerm);
                   const myClassStanding = classStandingMap.get(activeChild.id) || classStandingMap.get(activeChild.name.trim().toLowerCase());
 
                   return (
@@ -1114,6 +1228,94 @@ export const ParentDashboard: React.FC<ParentDashboardProps> = ({
               )}
             </div>
           </div>
+
+          {/* PUBLISHED EXAMINATION TIMETABLE FOR ACTIVE CHILD */}
+          {(() => {
+            const publishedExams = (examTimetables || []).filter(e => e.published);
+            if (!activeChild || publishedExams.length === 0) return null;
+            const currentExam = publishedExams.find(e => e.term === selectedReportTerm) || publishedExams[0];
+            if (!currentExam) return null;
+            const getExamSubject = (subjectsByGrade: Record<string, string>, grade: string) => {
+              if (subjectsByGrade?.[grade]) return subjectsByGrade[grade];
+              const alias: Record<string, string[]> = {
+                'Primary 1': ['Basic 1'],
+                'Primary 2': ['Basic 2'],
+                'Primary 3': ['Basic 3'],
+                'Primary 4': ['Basic 4'],
+                'Primary 5': ['Basic 5'],
+                'Pre-Nursery 1': ['Prenursery 1'],
+                'Pre-Nursery 2': ['Prenursery 2'],
+                'SSS 1': ['SS 1 (Science)', 'SS 1 (Commerce and Arts)'],
+                'SSS 2': ['SS 2 (Science)', 'SS 2 (Commerce and Arts)'],
+                'SSS 3': ['SS 3 (Science)', 'SS 3 (Commerce and Arts)'],
+              };
+              for (const k of alias[grade] || []) {
+                if (subjectsByGrade?.[k]) return subjectsByGrade[k];
+              }
+              const lower = grade.trim().toLowerCase();
+              if (/^(basic|primary)\s*[1-5]/.test(lower)) {
+                return subjectsByGrade?.['Basic 1–5'] || subjectsByGrade?.['Basic 1-5'] || '';
+              }
+              if (/^jss\s*[1-3]/.test(lower)) {
+                return subjectsByGrade?.['JSS 1–3'] || subjectsByGrade?.['JSS 1-3'] || '';
+              }
+              if (/^sss?\s*[1-3]/.test(lower)) {
+                return subjectsByGrade?.['SS 1–3'] || subjectsByGrade?.['SS 1-3'] || '';
+              }
+              return '';
+            };
+
+            return (
+              <div className="bg-white rounded-3xl p-5 sm:p-8 border border-slate-100 shadow-sm space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-4">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <span className="p-2.5 bg-blue-900 text-yellow-400 rounded-2xl text-xl shadow-xs shrink-0">🗓️</span>
+                    <div className="min-w-0">
+                      <h3 className="font-serif font-black text-blue-900 text-base sm:text-lg break-words">
+                        {currentExam.title} ({activeChild.name} · {activeChild.grade})
+                      </h3>
+                      <p className="text-xs text-slate-500 font-bold">
+                        {currentExam.examType} · {currentExam.term} · {currentExam.academicYear}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto rounded-2xl border border-slate-200">
+                  <table className="w-full text-left text-xs min-w-[560px]">
+                    <thead>
+                      <tr className="bg-blue-900 text-white">
+                        <th className="py-2.5 px-3 font-black uppercase text-[10px] text-yellow-400">Date</th>
+                        <th className="py-2.5 px-3 font-black uppercase text-[10px]">Day</th>
+                        <th className="py-2.5 px-3 font-black uppercase text-[10px] text-yellow-400">Time</th>
+                        <th className="py-2.5 px-3 font-black uppercase text-[10px]">Session</th>
+                        <th className="py-2.5 px-3 font-black uppercase text-[10px]">Subject</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200">
+                      {currentExam.rows.map((r, i) => (
+                        <tr key={r.id || i} className={r.isBreak ? 'bg-amber-50/70' : ''}>
+                          <td className="py-2.5 px-3 font-mono font-bold text-blue-950">{r.date}</td>
+                          <td className="py-2.5 px-3 font-bold text-slate-700">{r.day}</td>
+                          <td className="py-2.5 px-3 font-mono font-bold text-slate-700">{r.timeSlot}</td>
+                          <td className="py-2.5 px-3 text-slate-600">{r.sessionLabel}</td>
+                          <td className="py-2.5 px-3 font-black text-blue-950">
+                            {r.isBreak ? 'Break / Interval' : (getExamSubject(r.subjectsByGrade, activeChild.grade) || '—')}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                {currentExam.notes && (
+                  <p className="text-xs text-slate-600 bg-amber-50 border border-amber-200 rounded-xl p-3 font-medium">
+                    <strong className="text-amber-900">Instructions:</strong> {currentExam.notes}
+                  </p>
+                )}
+              </div>
+            );
+          })()}
         </div>
       )}
 
@@ -1681,12 +1883,13 @@ export const ParentDashboard: React.FC<ParentDashboardProps> = ({
           isOpen={!!showPaystackModalForChild}
           onClose={() => setShowPaystackModalForChild(null)}
           student={showPaystackModalForChild}
+          targetGrade={showPaystackModalForChild.grade}
           term={selectedReportTerm || showPaystackModalForChild.activeTerm || 'First Term'}
           session={activeSession}
           payerName={parent.fullName}
           payerEmail={parent.email}
           fallbackPublicKey={activeBank.paystackPublicKey}
-          feeAmount={getResultFeeAmount(bankAccountConfig)}
+          feeAmount={getResultFeeAmount(bankAccountConfig, resultCheckerFees, selectedReportTerm, activeSession)}
           onSuccess={(paymentRecord) => {
             onSubmitFeePayment(paymentRecord);
             setShowPaystackModalForChild(null);
@@ -1701,7 +1904,12 @@ export const ParentDashboard: React.FC<ParentDashboardProps> = ({
           <div className="bg-white rounded-3xl max-w-4xl w-full max-h-[92vh] overflow-y-auto p-4 sm:p-6 shadow-2xl my-auto print:max-h-none print:overflow-visible print:shadow-none print:border-none print:p-0">
             <StandardReportCard 
               student={selectedChildForReport}
-              results={results.filter(r => r.studentName.toLowerCase().trim() === selectedChildForReport.name.toLowerCase().trim())}
+              reportGrade={selectedChildForReport.grade}
+              results={results.filter(
+                r =>
+                  doesResultBelongToStudent(r, selectedChildForReport) &&
+                  normalizeGradeKey(r.grade) === normalizeGradeKey(selectedChildForReport.grade)
+              )}
               allResults={allStudents && results ? results : []}
               allStudents={allStudents}
               term={selectedReportTerm || selectedChildForReport.activeTerm || 'First Term'}

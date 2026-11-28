@@ -110,7 +110,7 @@ export const Header: React.FC<HeaderProps> = ({
     ] : role === UserRole.STUDENT ? [
       { label: 'Pupil Study & Sports Channels', view: 'communityHub', icon: '💬' },
     ] : []),
-    { label: 'Check Student Results (₦1,000)', view: 'resultChecker', icon: '📜' },
+    { label: 'Check Children Results (Parents • ₦1,000)', view: 'resultChecker', icon: '📜' },
     { label: 'Download Official Fee Receipts', view: 'studentReceipts', icon: '📑' },
     { label: 'Parent Portal & Attendance', view: role === UserRole.PARENT ? 'parentPortal' : 'parentAuth', icon: '👨‍👩‍👧‍👦' },
     { label: 'About School & Results', view: 'about', icon: '🏛️' },
