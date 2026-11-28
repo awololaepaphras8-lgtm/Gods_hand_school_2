@@ -6,6 +6,9 @@ import {
   ParentStaffMessage, 
   UserRole 
 } from '../types';
+import { FormattedChatText } from './FormattedChatText';
+import { AutoExpandChatTextarea } from './AutoExpandChatTextarea';
+import { normalizeChatMessage } from '../utils/chatFormatting';
 
 interface ParentStaffMessagingProps {
   currentUserRole: UserRole;
@@ -286,7 +289,8 @@ export const ParentStaffMessaging: React.FC<ParentStaffMessagingProps> = ({
   // Handle Send
   const handleSend = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    if (!messageText.trim()) return;
+    const formattedMessage = normalizeChatMessage(messageText);
+    if (!formattedMessage) return;
 
     if (isParent) {
       const pId = currentParent?.id || 'PAR-1';
@@ -303,7 +307,7 @@ export const ParentStaffMessaging: React.FC<ParentStaffMessagingProps> = ({
         studentName: selectedChild?.name,
         studentGrade: selectedChild?.grade,
         subject: messageSubject.trim() || undefined,
-        message: messageText.trim(),
+        message: formattedMessage,
         senderRole: 'parent',
         senderId: pId,
         priority: 'normal',
@@ -325,7 +329,7 @@ export const ParentStaffMessaging: React.FC<ParentStaffMessagingProps> = ({
         studentName: selectedChild?.name,
         studentGrade: selectedChild?.grade,
         subject: messageSubject.trim() || undefined,
-        message: messageText.trim(),
+        message: formattedMessage,
         senderRole: isAdmin ? 'admin' : 'teacher',
         senderId: staffSender,
         priority: 'normal',
@@ -349,9 +353,10 @@ export const ParentStaffMessaging: React.FC<ParentStaffMessagingProps> = ({
 
   // Handle Edit Message
   const handleSaveEdit = (msgId: string) => {
-    if (!editingMessageText.trim()) return;
+    const cleaned = normalizeChatMessage(editingMessageText);
+    if (!cleaned) return;
     if (onEditMessage) {
-      onEditMessage(msgId, editingMessageText.trim());
+      onEditMessage(msgId, cleaned);
       showToast('✓ Message edited successfully');
     }
     setEditingMessageId(null);
@@ -1101,12 +1106,15 @@ export const ParentStaffMessaging: React.FC<ParentStaffMessagingProps> = ({
                       {/* Message Content or Inline Editor */}
                       {isEditing ? (
                         <div className="space-y-2 pt-1" onClick={e => e.stopPropagation()}>
-                          <textarea
-                            rows={3}
+                          <AutoExpandChatTextarea
+                            minRows={3}
+                            maxHeightPx={220}
                             value={editingMessageText}
-                            onChange={e => setEditingMessageText(e.target.value)}
-                            className="w-full p-2.5 bg-white dark:bg-[#111b21] text-slate-900 dark:text-white rounded-xl text-xs font-medium border-2 border-emerald-500 outline-none"
+                            onChange={setEditingMessageText}
+                            onSend={() => handleSaveEdit(msg.id)}
+                            className="w-full p-2.5 bg-white dark:bg-[#111b21] text-slate-900 dark:text-white rounded-xl text-xs font-medium border-2 border-emerald-500 outline-none leading-relaxed"
                             autoFocus
+                            ariaLabel="Edit message"
                           />
                           <div className="flex flex-wrap items-center justify-end gap-1.5">
                             <button
@@ -1127,9 +1135,11 @@ export const ParentStaffMessaging: React.FC<ParentStaffMessagingProps> = ({
                         </div>
                       ) : (
                         <div className="flex flex-col gap-1">
-                          <p className="text-xs sm:text-sm whitespace-pre-wrap leading-relaxed font-normal break-words">
-                            {msg.message}
-                          </p>
+                          <FormattedChatText
+                            text={msg.message}
+                            variant={isSentByMe ? 'whatsapp-sent' : 'whatsapp-light'}
+                            className="text-xs sm:text-sm font-normal"
+                          />
 
                           {/* Footer row with time, edited badge & delivery check ticks */}
                           <div className="self-end flex items-center gap-1 select-none">
@@ -1254,64 +1264,65 @@ export const ParentStaffMessaging: React.FC<ParentStaffMessagingProps> = ({
           {/* WhatsApp Message Composer */}
           <form 
             onSubmit={handleSend}
-            className="p-3 bg-slate-100 dark:bg-[#202c33] border-t border-slate-200 dark:border-slate-800 flex flex-wrap sm:flex-nowrap items-end gap-2"
+            className="p-3 bg-slate-100 dark:bg-[#202c33] border-t border-slate-200 dark:border-slate-800 space-y-1.5"
           >
-            {/* Emoji Button */}
-            <button
-              type="button"
-              onClick={() => setShowEmojiPicker(!showEmojiPicker)}
-              className="min-w-[44px] min-h-[44px] rounded-full hover:bg-slate-200 dark:hover:bg-[#2a3942] text-slate-600 dark:text-slate-300 transition-colors text-lg flex items-center justify-center shrink-0"
-              title="Add Emoji"
-            >
-              😊
-            </button>
+            <div className="flex flex-wrap sm:flex-nowrap items-end gap-2">
+              {/* Emoji Button */}
+              <button
+                type="button"
+                onClick={() => setShowEmojiPicker(!showEmojiPicker)}
+                className="min-w-[44px] min-h-[44px] rounded-full hover:bg-slate-200 dark:hover:bg-[#2a3942] text-slate-600 dark:text-slate-300 transition-colors text-lg flex items-center justify-center shrink-0"
+                title="Add Emoji"
+              >
+                😊
+              </button>
 
-            {/* Attachment Button */}
-            <button
-              type="button"
-              onClick={() => {
-                const choice = prompt("Enter attachment note or reference (e.g. Receipt Reference, Homework Question):");
-                if (choice) {
-                  setMessageText(prev => (prev ? `${prev}\n[Attachment Ref: ${choice}]` : `[Attachment Ref: ${choice}]`));
-                }
-              }}
-              className="min-w-[44px] min-h-[44px] rounded-full hover:bg-slate-200 dark:hover:bg-[#2a3942] text-slate-600 dark:text-slate-300 transition-colors text-lg flex items-center justify-center shrink-0"
-              title="Attach Document or Receipt Reference"
-            >
-              📎
-            </button>
-
-            {/* Input Box */}
-            <div className="flex-1 min-w-[160px] bg-white dark:bg-[#2a3942] rounded-2xl border border-slate-200 dark:border-slate-700 px-3 py-1.5 focus-within:ring-2 focus-within:ring-emerald-500 shadow-xs">
-              <textarea
-                ref={messageInputRef}
-                rows={1}
-                value={messageText}
-                onChange={e => setMessageText(e.target.value)}
-                placeholder="Type a message..."
-                className="w-full bg-transparent text-xs sm:text-sm text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none resize-none max-h-24 py-1.5"
-                onKeyDown={e => {
-                  if (e.key === 'Enter' && !e.shiftKey) {
-                    e.preventDefault();
-                    handleSend();
+              {/* Attachment Button */}
+              <button
+                type="button"
+                onClick={() => {
+                  const choice = prompt("Enter attachment note or reference (e.g. Receipt Reference, Homework Question):");
+                  if (choice) {
+                    setMessageText(prev => (prev ? `${prev}\n[Attachment Ref: ${choice}]` : `[Attachment Ref: ${choice}]`));
                   }
                 }}
-              />
-            </div>
+                className="min-w-[44px] min-h-[44px] rounded-full hover:bg-slate-200 dark:hover:bg-[#2a3942] text-slate-600 dark:text-slate-300 transition-colors text-lg flex items-center justify-center shrink-0"
+                title="Attach Document or Receipt Reference"
+              >
+                📎
+              </button>
 
-            {/* Send / Mic Button */}
-            <button
-              type="submit"
-              disabled={!messageText.trim()}
-              className={`min-w-[44px] min-h-[44px] w-11 h-11 rounded-full flex items-center justify-center text-lg font-black transition-all shadow-md shrink-0 ${
-                messageText.trim()
-                  ? 'bg-emerald-500 hover:bg-emerald-600 text-white active:scale-95'
-                  : 'bg-slate-300 dark:bg-slate-700 text-slate-500 dark:text-slate-400 cursor-not-allowed'
-              }`}
-              title="Send Message"
-            >
-              ➔
-            </button>
+              {/* Input Box */}
+              <div className="flex-1 min-w-[160px] bg-white dark:bg-[#2a3942] rounded-2xl border border-slate-200 dark:border-slate-700 px-3 py-1.5 focus-within:ring-2 focus-within:ring-emerald-500 shadow-xs">
+                <AutoExpandChatTextarea
+                  inputRef={messageInputRef}
+                  minRows={1}
+                  maxHeightPx={220}
+                  value={messageText}
+                  onChange={setMessageText}
+                  onSend={() => handleSend()}
+                  placeholder="Type a message... (Enter for a new line)"
+                  className="w-full bg-transparent text-xs sm:text-sm text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none py-1.5 leading-relaxed"
+                />
+              </div>
+
+              {/* Send Button */}
+              <button
+                type="submit"
+                disabled={!messageText.trim()}
+                className={`min-w-[44px] min-h-[44px] w-11 h-11 rounded-full flex items-center justify-center text-lg font-black transition-all shadow-md shrink-0 ${
+                  messageText.trim()
+                    ? 'bg-emerald-500 hover:bg-emerald-600 text-white active:scale-95'
+                    : 'bg-slate-300 dark:bg-slate-700 text-slate-500 dark:text-slate-400 cursor-not-allowed'
+                }`}
+                title="Send Message (Ctrl+Enter)"
+              >
+                ➔
+              </button>
+            </div>
+            <p className="text-[10px] text-slate-500 dark:text-slate-400 font-medium px-2">
+              Press <span className="font-bold">Enter</span> for a new line • Click <span className="font-bold">Send</span> or press <span className="font-bold">Ctrl+Enter</span> to send
+            </p>
           </form>
         </div>
       </div>

@@ -1,7 +1,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { Course, StudentResult, GradeLevel, StudentAccount, AttendanceRecord, StaffPagePermission, ALL_STAFF_PAGES, Announcement, ResultPublishRequest, TimedStaffDelegation, AdminSectionKey, ALL_ADMIN_SECTIONS, ClassTimetable, ExamTimetable, ParentStaffMessage, ParentAccount, TeacherAssignmentRole, GradingCriterion } from '../types';
-import { GRADE_GROUPS, getNextGradeLevel } from '../constants';
+import { GRADE_GROUPS, getNextGradeLevel, expandLegacySssGradesList, SSS_STREAMS, SssStream } from '../constants';
 import { AttendanceCameraScanner } from './AttendanceCameraScanner';
 import { StandardReportCard } from './StandardReportCard';
 import { computeClassRankings, computeSubjectRankings, formatOrdinal } from '../utils/ranking';
@@ -120,18 +120,19 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
     }
   }, [allowedPages, availableTabs.length]);
 
-  // Staff assignment & role calculation
+  // Staff assignment & role calculation (always standalone SSS streams — never combined Commerce & Arts)
+  const standaloneAssignedGrades: GradeLevel[] = expandLegacySssGradesList(assignedGrades || []);
   const isPureSubjectTeacher = assignmentRole === 'subject_teacher';
-  const hasAssignedGrades = Boolean(assignedGrades && assignedGrades.length > 0);
+  const hasAssignedGrades = Boolean(standaloneAssignedGrades && standaloneAssignedGrades.length > 0);
   
   // Pure Subject teachers without explicit class limit can grade across all classes
   const authorizedGrades: GradeLevel[] = hasAssignedGrades 
-    ? assignedGrades 
+    ? standaloneAssignedGrades 
     : (isPureSubjectTeacher ? (GRADE_GROUPS.flatMap(g => g.levels) as GradeLevel[]) : []);
   
   // Only students belonging to the staff's authorized classes
   const staffStudents = (hasAssignedGrades || isPureSubjectTeacher)
-    ? (hasAssignedGrades ? allStudents.filter(s => assignedGrades.includes(s.grade)) : allStudents)
+    ? (hasAssignedGrades ? allStudents.filter(s => standaloneAssignedGrades.includes(s.grade)) : allStudents)
     : [];
   
   // Course form state
@@ -191,7 +192,25 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
   // Class Teacher Student Registration State (Admin delegated permission)
   const [showAddStudentForm, setShowAddStudentForm] = useState(false);
   const [newPupilName, setNewPupilName] = useState('');
-  const [newPupilGrade, setNewPupilGrade] = useState<GradeLevel>(authorizedGrades[0] || ('Primary 1' as GradeLevel));
+  const teacherBaseClassOptions = React.useMemo(() => {
+    const opts: string[] = [];
+    authorizedGrades.forEach(g => {
+      const m = (g || '').trim().match(/^sss?\s*([1-3])\s*(?:\(.+\))?$/i);
+      const base = m ? `SS ${m[1]}` : g;
+      if (!opts.includes(base)) opts.push(base);
+    });
+    return opts;
+  }, [authorizedGrades]);
+  const initialTeacherBase = teacherBaseClassOptions[0] || 'Primary 1';
+  const [newPupilBaseClass, setNewPupilBaseClass] = useState<string>(initialTeacherBase);
+  const [newPupilSssStream, setNewPupilSssStream] = useState<SssStream | ''>('');
+  const isTeacherSssBaseSelected = /^SS\s+[1-3]$/i.test(newPupilBaseClass);
+  const newPupilGrade: GradeLevel = (
+    isTeacherSssBaseSelected
+      ? (newPupilSssStream ? `${newPupilBaseClass} (${newPupilSssStream})` : newPupilBaseClass)
+      : newPupilBaseClass
+  ) as GradeLevel;
+  const [newPupilFormError, setNewPupilFormError] = useState('');
   const [newPupilParentEmail, setNewPupilParentEmail] = useState('');
   const [newPupilParentPhone, setNewPupilParentPhone] = useState('');
   const [newPupilParentName, setNewPupilParentName] = useState('');
@@ -209,14 +228,26 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
     tempParentPass?: string;
   } | null>(null);
 
+  useEffect(() => {
+    if (teacherBaseClassOptions.length > 0 && !teacherBaseClassOptions.includes(newPupilBaseClass)) {
+      setNewPupilBaseClass(teacherBaseClassOptions[0]);
+      setNewPupilSssStream('');
+    }
+  }, [teacherBaseClassOptions]);
+
   const handleTeacherCreateStudent = (e: React.FormEvent) => {
     e.preventDefault();
+    setNewPupilFormError('');
     if (!newPupilName.trim()) {
-      alert("Please enter the pupil's full name.");
+      setNewPupilFormError("Please enter the pupil's full name.");
+      return;
+    }
+    if (isTeacherSssBaseSelected && !newPupilSssStream) {
+      setNewPupilFormError(`Please select whether this ${newPupilBaseClass} student is in Science, Art, or Commercial.`);
       return;
     }
     if (!authorizedGrades.includes(newPupilGrade)) {
-      alert(`Access Restricted: You are only authorized to register students for your assigned class (${authorizedGrades.join(', ')}).`);
+      setNewPupilFormError(`Access Restricted: You are only authorized to register students for your assigned class (${authorizedGrades.join(', ')}).`);
       return;
     }
 
@@ -269,6 +300,8 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
     setNewPupilParentPhone('');
     setNewPupilParentName('');
     setNewPupilPassword('');
+    setNewPupilSssStream('');
+    setNewPupilFormError('');
     setShowAddStudentForm(false);
   };
 
@@ -317,8 +350,8 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
 
   const handleSubmitChecklistAttendance = () => {
     if (checklistClassStudents.length === 0) return;
-    if (!hasAssignedGrades || !assignedGrades.includes(checklistClass)) {
-      alert(`Access Restricted: Staff members can only mark attendance for their assigned class (${assignedGrades.join(', ') || 'No assigned class'}).`);
+    if (!hasAssignedGrades || !standaloneAssignedGrades.includes(checklistClass)) {
+      alert(`Access Restricted: Staff members can only mark attendance for their assigned class (${standaloneAssignedGrades.join(', ') || 'No assigned class'}).`);
       return;
     }
     setIsSubmittingAttendance(true);
@@ -461,8 +494,8 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
     }
 
     // Strict class restriction check: Staff can ONLY grade the class assigned to them!
-    if (!hasAssignedGrades || !assignedGrades.includes(student.grade)) {
-      alert(`Access Denied: As a staff member, you are only authorized to grade students in your assigned class(es): ${assignedGrades.join(', ') || 'No assigned class'}.`);
+    if (!hasAssignedGrades || !standaloneAssignedGrades.includes(student.grade)) {
+      alert(`Access Denied: As a staff member, you are only authorized to grade students in your assigned class(es): ${standaloneAssignedGrades.join(', ') || 'No assigned class'}.`);
       return;
     }
 
@@ -581,7 +614,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
             </div>
 
             <div className="flex flex-wrap gap-2 mt-3 items-center">
-              {assignedGrades.length > 0 && assignedGrades.map(g => (
+              {standaloneAssignedGrades.length > 0 && standaloneAssignedGrades.map(g => (
                 <span key={g} className="px-3 py-1 bg-yellow-400 text-blue-900 rounded-lg text-[10px] font-black uppercase tracking-tighter shadow-md">
                   Class: {g}
                 </span>
@@ -1363,6 +1396,13 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                 </div>
 
                 <form onSubmit={handleTeacherCreateStudent} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                  {newPupilFormError && (
+                    <div className="sm:col-span-2 lg:col-span-4 p-3 bg-rose-50 border-2 border-rose-300 rounded-xl text-rose-800 text-xs font-bold flex items-center gap-2">
+                      <span>⚠️</span>
+                      <span>{newPupilFormError}</span>
+                    </div>
+                  )}
+
                   <div className="space-y-1 sm:col-span-2">
                     <label className="text-[11px] font-black text-blue-950 uppercase tracking-wider block">
                       Pupil Full Name *
@@ -1371,7 +1411,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                       type="text"
                       required
                       value={newPupilName}
-                      onChange={(e) => setNewPupilName(e.target.value)}
+                      onChange={(e) => { setNewPupilName(e.target.value); setNewPupilFormError(''); }}
                       placeholder="e.g. Oluwaseun Adeleke"
                       className="w-full min-h-[44px] px-4 py-2.5 bg-white border border-amber-200 rounded-xl font-bold text-sm text-blue-950 outline-none focus:ring-2 focus:ring-blue-900"
                     />
@@ -1382,15 +1422,65 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                       Class / Grade *
                     </label>
                     <select
-                      value={newPupilGrade}
-                      onChange={(e) => setNewPupilGrade(e.target.value as GradeLevel)}
+                      value={newPupilBaseClass}
+                      onChange={(e) => {
+                        setNewPupilBaseClass(e.target.value);
+                        setNewPupilSssStream('');
+                        setNewPupilFormError('');
+                      }}
                       className="w-full min-h-[44px] px-3 py-2.5 bg-white border border-amber-200 rounded-xl font-bold text-xs text-blue-950 outline-none focus:ring-2 focus:ring-blue-900"
                     >
-                      {authorizedGrades.map(g => (
-                        <option key={g} value={g}>{g}</option>
+                      {teacherBaseClassOptions.map(base => (
+                        <option key={base} value={base}>{base}</option>
                       ))}
                     </select>
                   </div>
+
+                  {isTeacherSssBaseSelected && (
+                    <div className="sm:col-span-2 lg:col-span-4 p-4 bg-purple-50 border-2 border-purple-300 rounded-2xl space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <label className="text-xs font-black text-purple-950 uppercase tracking-wider">
+                          Which {newPupilBaseClass} Department is this student in? *
+                        </label>
+                        <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-md bg-purple-200 text-purple-900">
+                          Standalone SSS Department
+                        </span>
+                      </div>
+                      <p className="text-[11px] font-medium text-purple-800">
+                        Please select whether this Senior Secondary student is registering for <strong>Science</strong>, <strong>Art</strong>, or <strong>Commercial</strong>:
+                      </p>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        {SSS_STREAMS.map(stream => {
+                          const targetGrade = `${newPupilBaseClass} (${stream})` as GradeLevel;
+                          const isAllowed = authorizedGrades.includes(targetGrade);
+                          const selected = newPupilSssStream === stream;
+                          const icon = stream === 'Science' ? '🔬' : stream === 'Art' ? '🎨' : '💼';
+                          return (
+                            <button
+                              key={stream}
+                              type="button"
+                              disabled={!isAllowed}
+                              onClick={() => {
+                                setNewPupilSssStream(stream);
+                                setNewPupilFormError('');
+                              }}
+                              className={`min-h-[44px] px-3 py-2.5 rounded-xl border-2 font-black text-xs uppercase tracking-wider flex items-center justify-center gap-1.5 transition-all ${
+                                !isAllowed
+                                  ? 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed'
+                                  : selected
+                                  ? 'bg-blue-900 text-yellow-400 border-blue-950 shadow-md'
+                                  : 'bg-white text-blue-950 border-purple-200 hover:border-blue-500 hover:bg-blue-50'
+                              }`}
+                            >
+                              <span>{icon}</span>
+                              <span>{stream}</span>
+                              {!isAllowed && <span className="text-[9px] font-bold">(Unassigned)</span>}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
 
                   <div className="space-y-1">
                     <label className="text-[11px] font-black text-blue-950 uppercase tracking-wider block">
@@ -2007,12 +2097,12 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                         Staff Grading Authority: Assigned Classes Only
                       </h4>
                       <p className="text-xs text-blue-700">
-                        You are assigned to grade: <strong className="font-black text-blue-950">{assignedGrades.join(', ')}</strong>. You can only record and publish marks for pupils in your assigned classes.
+                        You are assigned to grade: <strong className="font-black text-blue-950">{standaloneAssignedGrades.join(', ')}</strong>. You can only record and publish marks for pupils in your assigned classes.
                       </p>
                     </div>
                   </div>
                   <span className="text-[10px] font-black uppercase text-blue-950 bg-yellow-400 px-3 py-1 rounded-full shadow-xs">
-                    {assignedGrades.length} Assigned Class{assignedGrades.length > 1 ? 'es' : ''}
+                    {standaloneAssignedGrades.length} Assigned Class{standaloneAssignedGrades.length > 1 ? 'es' : ''}
                   </span>
                 </div>
               )}

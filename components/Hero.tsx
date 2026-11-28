@@ -11,6 +11,7 @@ interface HeroProps {
   onParentPortal?: () => void;
   onGoToReceipts?: () => void;
   onOpenDownloadModal?: () => void;
+  onOpenSearch?: () => void;
   isAppInstalled?: boolean;
 }
 
@@ -22,6 +23,7 @@ export const Hero: React.FC<HeroProps> = ({
   onParentPortal,
   onGoToReceipts,
   onOpenDownloadModal,
+  onOpenSearch,
   isAppInstalled = false
 }) => {
   const [isVideoPlaying, setIsVideoPlaying] = useState<boolean>(true);
@@ -161,6 +163,17 @@ export const Hero: React.FC<HeroProps> = ({
               <span>🏫 View Physical Campus Gate</span>
               <span>🔍</span>
             </button>
+
+            {onOpenSearch && (
+              <button
+                type="button"
+                onClick={onOpenSearch}
+                className="min-h-[44px] text-xs sm:text-sm font-black uppercase text-blue-950 bg-yellow-400 hover:bg-yellow-300 tracking-wider flex items-center gap-1.5 transition-colors px-3.5 py-2.5 rounded-xl border border-yellow-300 shadow-md break-words whitespace-normal text-left"
+              >
+                <span>🔎 Search Classes, Fees & Records</span>
+                <span>→</span>
+              </button>
+            )}
           </div>
 
           {/* Academic Calendar Card */}

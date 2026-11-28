@@ -24,11 +24,14 @@ const BASIC_GRADES = ['Basic 1', 'Basic 2', 'Basic 3', 'Basic 4', 'Basic 5'];
 const JSS_GRADES = ['JSS 1', 'JSS 2', 'JSS 3'];
 const SS_GRADES = [
   'SS 1 (Science)',
-  'SS 1 (Commerce and Arts)',
+  'SS 1 (Art)',
+  'SS 1 (Commercial)',
   'SS 2 (Science)',
-  'SS 2 (Commerce and Arts)',
+  'SS 2 (Art)',
+  'SS 2 (Commercial)',
   'SS 3 (Science)',
-  'SS 3 (Commerce and Arts)',
+  'SS 3 (Art)',
+  'SS 3 (Commercial)',
 ];
 
 const getLevelGroupKey = (colName: string): 'basic' | 'jss' | 'ss' | null => {
@@ -211,11 +214,23 @@ export const AdminExamTimetableSpreadsheet: React.FC<AdminExamTimetableSpreadshe
     return Array.from(set).sort((a, b) => a.localeCompare(b));
   }, [courses]);
 
-  // Columns currently displayed in the spreadsheet based on group filter
-  const allColumns = useMemo(
-    () => (draft.columns && draft.columns.length > 0 ? draft.columns : [...GRADE_ORDER]),
-    [draft.columns]
-  );
+  // Columns currently displayed in the spreadsheet based on group filter (normalizing any legacy Commerce & Arts column into standalone Art & Commercial)
+  const allColumns = useMemo(() => {
+    const raw = (draft.columns && draft.columns.length > 0) ? draft.columns : [...GRADE_ORDER];
+    const expanded: string[] = [];
+    raw.forEach(col => {
+      const m = (col || '').trim().match(/^sss?\s*([1-3])\s*\(commerce\s*(?:&|and)\s*arts?\)$/i);
+      if (m) {
+        const num = m[1];
+        [`SS ${num} (Art)`, `SS ${num} (Commercial)`].forEach(c => {
+          if (!expanded.includes(c)) expanded.push(c);
+        });
+      } else if (!expanded.includes(col)) {
+        expanded.push(col);
+      }
+    });
+    return expanded;
+  }, [draft.columns]);
 
   const visibleColumns = useMemo(() => {
     if (columnGroup === 'unified') {
@@ -1491,10 +1506,17 @@ export const AdminExamTimetableSpreadsheet: React.FC<AdminExamTimetableSpreadshe
                   </button>
                   <button
                     type="button"
-                    onClick={() => setSelectedSsClasses(allSsColumns.filter(c => c.toLowerCase().includes('commerce') || c.toLowerCase().includes('arts')))}
+                    onClick={() => setSelectedSsClasses(allSsColumns.filter(c => /\(art\)/i.test(c)))}
                     className="px-2.5 py-1 bg-white hover:bg-purple-100 border border-purple-300 text-purple-950 rounded-md text-[10px] font-black uppercase"
                   >
-                    Commerce &amp; Arts
+                    Art Only
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedSsClasses(allSsColumns.filter(c => /\(commercial\)/i.test(c)))}
+                    className="px-2.5 py-1 bg-white hover:bg-purple-100 border border-purple-300 text-purple-950 rounded-md text-[10px] font-black uppercase"
+                  >
+                    Commercial Only
                   </button>
                   <button
                     type="button"

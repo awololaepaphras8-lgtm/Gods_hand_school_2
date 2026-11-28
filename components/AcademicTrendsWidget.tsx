@@ -108,7 +108,12 @@ export const AcademicTrendsWidget: React.FC<AcademicTrendsWidgetProps> = ({
       // Only include grades that either have results or if specific division is chosen
       if (allScores.length > 0 || selectedDivision !== 'ALL') {
         data.push({
-          grade: grade.replace(' (Commerce and Arts)', ' C&A').replace(' (Commerce & Arts)', ' C&A').replace(' (Science)', ' Sci'),
+          grade: grade
+            .replace(' (Commerce and Arts)', ' C&A')
+            .replace(' (Commerce & Arts)', ' C&A')
+            .replace(' (Commercial)', ' Com')
+            .replace(' (Art)', ' Art')
+            .replace(' (Science)', ' Sci'),
           'First Term': firstAvg,
           'Second Term': secondAvg,
           'Third Term': thirdAvg,

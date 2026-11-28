@@ -1,6 +1,9 @@
 import React, { useState } from 'react';
 import { FeePayment, PaymentStatus, StudentAccount, GradeLevel } from '../types';
 import { exportSinglePaymentReceiptPDF } from '../utils/exportService';
+import { FormattedChatText } from './FormattedChatText';
+import { AutoExpandChatTextarea } from './AutoExpandChatTextarea';
+import { normalizeChatMessage } from '../utils/chatFormatting';
 
 interface PaymentReviewDashboardProps {
   payments: FeePayment[];
@@ -78,7 +81,7 @@ export const PaymentReviewDashboard: React.FC<PaymentReviewDashboardProps> = ({
   });
 
   const handleSendMessage = (paymentId: string) => {
-    const text = (chatInputs[paymentId] || '').trim();
+    const text = normalizeChatMessage(chatInputs[paymentId] || '');
     if (!text) return;
     onAddChatMessage(paymentId, text, 'admin');
     setChatInputs(prev => ({ ...prev, [paymentId]: '' }));
@@ -732,7 +735,11 @@ export const PaymentReviewDashboard: React.FC<PaymentReviewDashboardProps> = ({
                                 {msg.timestamp}
                               </span>
                             </div>
-                            <p className="leading-relaxed font-medium break-words whitespace-normal">{msg.message}</p>
+                            <FormattedChatText
+                              text={msg.message}
+                              variant={isAdmin ? 'inverted' : 'light'}
+                              className="font-medium"
+                            />
                           </div>
                         );
                       })
@@ -760,26 +767,28 @@ export const PaymentReviewDashboard: React.FC<PaymentReviewDashboardProps> = ({
                   </div>
 
                   {/* Reply Input */}
-                  <div className="flex flex-col sm:flex-row gap-2">
-                    <input
-                      type="text"
-                      placeholder="Type a message or verification note to student..."
-                      value={chatInputs[payment.id] || ''}
-                      onChange={(e) => setChatInputs(prev => ({ ...prev, [payment.id]: e.target.value }))}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          handleSendMessage(payment.id);
-                        }
-                      }}
-                      className="flex-1 min-h-[44px] px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl font-bold text-xs sm:text-sm text-blue-900 outline-none focus:bg-white focus:border-blue-900"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => handleSendMessage(payment.id)}
-                      className="w-full sm:w-auto min-h-[44px] px-5 py-2.5 bg-blue-900 text-yellow-400 font-black text-xs uppercase rounded-xl hover:bg-blue-800 shadow-md transition-all shrink-0"
-                    >
-                      Send
-                    </button>
+                  <div className="space-y-1.5">
+                    <div className="flex flex-col sm:flex-row sm:items-end gap-2">
+                      <AutoExpandChatTextarea
+                        minRows={1}
+                        maxHeightPx={200}
+                        placeholder="Type a message or verification note to student... (Enter for a new line)"
+                        value={chatInputs[payment.id] || ''}
+                        onChange={(val) => setChatInputs(prev => ({ ...prev, [payment.id]: val }))}
+                        onSend={() => handleSendMessage(payment.id)}
+                        className="flex-1 min-h-[44px] px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl font-bold text-xs sm:text-sm text-blue-900 outline-none focus:bg-white focus:border-blue-900 leading-relaxed"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleSendMessage(payment.id)}
+                        className="w-full sm:w-auto min-h-[44px] px-5 py-2.5 bg-blue-900 text-yellow-400 font-black text-xs uppercase rounded-xl hover:bg-blue-800 shadow-md transition-all shrink-0"
+                      >
+                        Send
+                      </button>
+                    </div>
+                    <p className="text-[10px] text-slate-400 font-medium px-1">
+                      Press <span className="font-bold text-slate-500">Enter</span> for a new line • Click <span className="font-bold text-slate-500">Send</span> or press <span className="font-bold text-slate-500">Ctrl+Enter</span> to send
+                    </p>
                   </div>
                 </div>
               </div>

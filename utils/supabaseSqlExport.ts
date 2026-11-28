@@ -166,6 +166,7 @@ CREATE TABLE IF NOT EXISTS public.teacher_accounts (
   email TEXT,
   phone TEXT,
   assignment_role TEXT DEFAULT 'class_teacher' CHECK (assignment_role IN ('class_teacher', 'subject_teacher', 'both')),
+  class_teacher_grade TEXT,
   assigned_grades TEXT[] DEFAULT '{}' NOT NULL,
   assigned_subjects TEXT[] DEFAULT '{}' NOT NULL,
   assigned_courses TEXT[] DEFAULT '{}' NOT NULL,
@@ -180,7 +181,8 @@ CREATE TABLE IF NOT EXISTS public.courses (
   name TEXT NOT NULL,
   grade TEXT NOT NULL,
   description TEXT,
-  created_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL
+  created_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL,
+  updated_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS public.announcements (
@@ -431,10 +433,14 @@ ALTER TABLE public.teacher_accounts ADD COLUMN IF NOT EXISTS updated_at TIMESTAM
 ALTER TABLE public.teacher_accounts ADD COLUMN IF NOT EXISTS full_name TEXT;
 ALTER TABLE public.teacher_accounts ADD COLUMN IF NOT EXISTS email TEXT;
 ALTER TABLE public.teacher_accounts ADD COLUMN IF NOT EXISTS phone TEXT;
+ALTER TABLE public.teacher_accounts ADD COLUMN IF NOT EXISTS assignment_role TEXT DEFAULT 'class_teacher';
+ALTER TABLE public.teacher_accounts ADD COLUMN IF NOT EXISTS class_teacher_grade TEXT;
 ALTER TABLE public.teacher_accounts ADD COLUMN IF NOT EXISTS assigned_grades TEXT[] DEFAULT '{}' NOT NULL;
+ALTER TABLE public.teacher_accounts ADD COLUMN IF NOT EXISTS assigned_subjects TEXT[] DEFAULT '{}' NOT NULL;
 ALTER TABLE public.teacher_accounts ADD COLUMN IF NOT EXISTS assigned_courses TEXT[] DEFAULT '{}' NOT NULL;
-ALTER TABLE public.teacher_accounts ADD COLUMN IF NOT EXISTS can_create_students BOOLEAN DEFAULT TRUE NOT NULL;
+ALTER TABLE public.teacher_accounts ADD COLUMN IF NOT EXISTS can_create_students BOOLEAN DEFAULT FALSE NOT NULL;
 ALTER TABLE public.teacher_accounts ADD COLUMN IF NOT EXISTS allowed_pages TEXT[] DEFAULT '{"overview", "parentMessages", "attendanceScanning", "attendance", "students", "timetable", "termStats", "grading", "courses"}' NOT NULL;
+ALTER TABLE public.courses ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now());
 
 -- Safe column additions for teachers table
 CREATE TABLE IF NOT EXISTS public.teachers (
@@ -824,9 +830,18 @@ VALUES
   ('JSS 1', 45000, 'First Term'),
   ('JSS 2', 45000, 'First Term'),
   ('JSS 3', 50000, 'First Term'),
-  ('SSS 1', 55000, 'First Term'),
-  ('SSS 2', 55000, 'First Term'),
-  ('SSS 3', 65000, 'First Term')
+  ('SSS 1', 60000, 'First Term'),
+  ('SSS 2', 65000, 'First Term'),
+  ('SSS 3', 67000, 'First Term'),
+  ('SS 1 (Science)', 60000, 'First Term'),
+  ('SS 1 (Art)', 57000, 'First Term'),
+  ('SS 1 (Commercial)', 57000, 'First Term'),
+  ('SS 2 (Science)', 65000, 'First Term'),
+  ('SS 2 (Art)', 60000, 'First Term'),
+  ('SS 2 (Commercial)', 60000, 'First Term'),
+  ('SS 3 (Science)', 67000, 'First Term'),
+  ('SS 3 (Art)', 62000, 'First Term'),
+  ('SS 3 (Commercial)', 62000, 'First Term')
 ON CONFLICT (grade) DO UPDATE 
 SET amount = EXCLUDED.amount, term = EXCLUDED.term;
 
@@ -856,7 +871,7 @@ VALUES
   ('STU-1', 'Samuel Adebayo', 'Primary 4', 'samuel.old@Godshand.sch.ng', '703b0a3d6ad75b649a28adde7d83c6251da457549263bc7ff45ec709b0a8448b', TRUE, 'First Term', 2022),
   ('STU-2', 'Grace Adebayo', 'JSS 2', 'grace.old@Godshand.sch.ng', '703b0a3d6ad75b649a28adde7d83c6251da457549263bc7ff45ec709b0a8448b', TRUE, 'First Term', 2021),
   ('STU-3', 'Boluwatife Adeleke', 'Primary 1', 'bolu.adeleke@Godshand.sch.ng', '703b0a3d6ad75b649a28adde7d83c6251da457549263bc7ff45ec709b0a8448b', TRUE, 'First Term', 2024),
-  ('STU-4', 'Zainab Danjuma', 'SSS 1', 'zainab.d@Godshand.sch.ng', '703b0a3d6ad75b649a28adde7d83c6251da457549263bc7ff45ec709b0a8448b', TRUE, 'First Term', 2023)
+  ('STU-4', 'Zainab Danjuma', 'SS 1 (Science)', 'zainab.d@Godshand.sch.ng', '703b0a3d6ad75b649a28adde7d83c6251da457549263bc7ff45ec709b0a8448b', TRUE, 'First Term', 2023)
 ON CONFLICT (id) DO NOTHING;
 
 INSERT INTO public.parents (id, full_name, email, phone, password_hash, relationship, address)
@@ -1920,12 +1935,17 @@ BEGIN
       'sss ' || v_num || ' (' || v_stream || ')', 'ss ' || v_num || ' (' || replace(v_stream, ' and ', ' & ') || ')',
       'sss ' || v_num, 'ss ' || v_num, 'ss 1–3', 'ss 1-3'
     ];
+    IF v_stream IN ('art', 'arts') THEN
+      v_aliases := v_aliases || ARRAY['ss ' || v_num || ' (art)', 'ss ' || v_num || ' (arts)'];
+    ELSIF v_stream IN ('commercial', 'commerce') THEN
+      v_aliases := v_aliases || ARRAY['ss ' || v_num || ' (commercial)', 'ss ' || v_num || ' (commerce)'];
+    END IF;
   ELSIF v_clean ~ '^sss?\\s*[0-9]+$' THEN
     v_num := regexp_replace(v_clean, '^sss?\\s*([0-9]+)$', '\\1');
     v_aliases := v_aliases || ARRAY[
       'ss ' || v_num, 'ss' || v_num, 'sss ' || v_num, 'sss' || v_num,
-      'ss ' || v_num || ' (science)', 'ss ' || v_num || ' (commerce and arts)',
-      'ss ' || v_num || ' (commerce & arts)', 'ss 1–3', 'ss 1-3'
+      'ss ' || v_num || ' (science)', 'ss ' || v_num || ' (art)',
+      'ss ' || v_num || ' (commercial)', 'ss 1–3', 'ss 1-3'
     ];
   END IF;
 
@@ -2866,14 +2886,15 @@ export const downloadAssignmentsSql = (): void => {
 
 export const SUPABASE_COURSES_REALTIME_SQL = `-- ==============================================================================
 -- GOD'S HAND INTERNATIONAL MODEL SCHOOL
--- STANDALONE COURSES & CURRICULUM REALTIME SYNC SQL
+-- COURSES, CURRICULUM & TIMETABLE SUBJECT ENFORCEMENT REALTIME SQL
 -- Run this directly in Supabase SQL Editor: https://supabase.com/dashboard/project/_/sql
 -- ==============================================================================
--- 🔒 FEATURES:
+-- FEATURES:
 --  - Real-time live synchronization across Admin, Teachers, and Student portals.
---  - Adds public.courses to supabase_realtime publication.
---  - Configures REPLICA IDENTITY FULL so edits & deletions sync instantly.
---  - Pre-drops conflicting policies to guarantee NO ERROR 42710.
+--  - Supports standalone Senior Secondary streams: SS 1-3 (Science), (Art), (Commercial).
+--  - Deduplicates duplicate courses per class & adds case-insensitive unique index.
+--  - Enforces Staff Panel subject visibility strictly from each class's timetable.
+--  - Adds public.courses & public.timetables to supabase_realtime publication.
 -- ==============================================================================
 
 -- 1. COURSES / SUBJECTS TABLE
@@ -2882,7 +2903,8 @@ CREATE TABLE IF NOT EXISTS public.courses (
   name TEXT NOT NULL,
   grade TEXT NOT NULL,
   description TEXT,
-  created_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL
+  created_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL,
+  updated_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL
 );
 
 -- Safe Column Migrations for Existing Tables
@@ -2890,12 +2912,255 @@ ALTER TABLE public.courses ADD COLUMN IF NOT EXISTS name TEXT;
 ALTER TABLE public.courses ADD COLUMN IF NOT EXISTS grade TEXT;
 ALTER TABLE public.courses ADD COLUMN IF NOT EXISTS description TEXT;
 ALTER TABLE public.courses ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now());
+ALTER TABLE public.courses ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now());
 
--- 2. PERFORMANCE INDEXES
+-- 2. MIGRATE LEGACY SSS COURSES TO STANDALONE SCIENCE / ART / COMMERCIAL TRACKS
+DO $$
+DECLARE
+  v_rec RECORD;
+  v_num TEXT;
+  v_art_grade TEXT;
+  v_comm_grade TEXT;
+BEGIN
+  FOR v_rec IN
+    SELECT * FROM public.courses
+    WHERE grade ~* '^sss?\\s*[1-3]\\s*\\((commerce\\s*(?:&|and)\\s*arts?)\\)$'
+  LOOP
+    v_num := regexp_replace(v_rec.grade, '^sss?\\s*([1-3]).*$', '\\1', 'i');
+    v_art_grade := 'SS ' || v_num || ' (Art)';
+    v_comm_grade := 'SS ' || v_num || ' (Commercial)';
+
+    INSERT INTO public.courses (id, name, grade, description, created_at, updated_at)
+    VALUES (v_rec.id || '-art', v_rec.name, v_art_grade, v_rec.description, v_rec.created_at, timezone('utc'::text, now()))
+    ON CONFLICT (id) DO NOTHING;
+
+    INSERT INTO public.courses (id, name, grade, description, created_at, updated_at)
+    VALUES (v_rec.id || '-comm', v_rec.name, v_comm_grade, v_rec.description, v_rec.created_at, timezone('utc'::text, now()))
+    ON CONFLICT (id) DO NOTHING;
+
+    DELETE FROM public.courses WHERE id = v_rec.id;
+  END LOOP;
+END $$;
+
+-- Remove duplicate subject entries for the same class before enforcing unique index
+DELETE FROM public.courses a
+USING public.courses b
+WHERE a.ctid < b.ctid
+  AND lower(trim(regexp_replace(a.name, '\\s+', ' ', 'g'))) = lower(trim(regexp_replace(b.name, '\\s+', ' ', 'g')))
+  AND lower(trim(regexp_replace(a.grade, '\\s+', ' ', 'g'))) = lower(trim(regexp_replace(b.grade, '\\s+', ' ', 'g')));
+
+-- 3. PERFORMANCE & DEDUPLICATION INDEXES
 CREATE INDEX IF NOT EXISTS idx_courses_grade ON public.courses(grade);
 CREATE INDEX IF NOT EXISTS idx_courses_name ON public.courses(name);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_courses_name_grade
+  ON public.courses (lower(trim(name)), lower(trim(grade)));
 
--- 3. ROW LEVEL SECURITY (Pre-Drop to Avoid Error 42710)
+-- 4. GRADE ALIAS & TIMETABLE SUBJECT ENFORCEMENT HELPERS
+CREATE OR REPLACE FUNCTION public.get_grade_lookup_aliases(p_grade TEXT)
+RETURNS TEXT[] AS $$
+DECLARE
+  v_clean TEXT := lower(regexp_replace(COALESCE(p_grade, ''), '\\s+', ' ', 'g'));
+  v_aliases TEXT[] := ARRAY[]::TEXT[];
+  v_num TEXT;
+  v_stream TEXT;
+BEGIN
+  v_clean := trim(v_clean);
+  IF v_clean = '' THEN
+    RETURN v_aliases;
+  END IF;
+
+  v_aliases := array_append(v_aliases, v_clean);
+
+  IF v_clean ~ '^(basic|primary)\\s*[0-9]+$' THEN
+    v_num := regexp_replace(v_clean, '^(basic|primary)\\s*([0-9]+)$', '\\2');
+    v_aliases := v_aliases || ARRAY[
+      'basic ' || v_num, 'basic' || v_num,
+      'primary ' || v_num, 'primary' || v_num
+    ];
+    IF v_num::INT BETWEEN 1 AND 5 THEN
+      v_aliases := v_aliases || ARRAY['basic 1–5', 'basic 1-5'];
+    END IF;
+  END IF;
+
+  IF v_clean ~ '^jss\\s*[0-9]+$' THEN
+    v_num := regexp_replace(v_clean, '^jss\\s*([0-9]+)$', '\\1');
+    v_aliases := v_aliases || ARRAY['jss ' || v_num, 'jss' || v_num, 'jss 1–3', 'jss 1-3'];
+  END IF;
+
+  IF v_clean ~ '^sss?\\s*[0-9]+\\s*\\(.+\\)$' THEN
+    v_num := regexp_replace(v_clean, '^sss?\\s*([0-9]+)\\s*\\((.+)\\)$', '\\1');
+    v_stream := trim(regexp_replace(regexp_replace(v_clean, '^sss?\\s*([0-9]+)\\s*\\((.+)\\)$', '\\2'), '\\s*&\\s*', ' and ', 'g'));
+    v_aliases := v_aliases || ARRAY[
+      'ss ' || v_num || ' (' || v_stream || ')',
+      'ss' || v_num || ' (' || v_stream || ')',
+      'sss ' || v_num || ' (' || v_stream || ')',
+      'sss ' || v_num,
+      'ss ' || v_num,
+      'ss 1–3',
+      'ss 1-3'
+    ];
+    IF v_stream IN ('art', 'arts') THEN
+      v_aliases := v_aliases || ARRAY['ss ' || v_num || ' (art)', 'ss ' || v_num || ' (arts)'];
+    ELSIF v_stream IN ('commercial', 'commerce') THEN
+      v_aliases := v_aliases || ARRAY['ss ' || v_num || ' (commercial)', 'ss ' || v_num || ' (commerce)'];
+    END IF;
+  ELSIF v_clean ~ '^sss?\\s*[0-9]+$' THEN
+    v_num := regexp_replace(v_clean, '^sss?\\s*([0-9]+)$', '\\1');
+    v_aliases := v_aliases || ARRAY[
+      'ss ' || v_num, 'ss' || v_num, 'sss ' || v_num, 'sss' || v_num,
+      'ss ' || v_num || ' (science)',
+      'ss ' || v_num || ' (art)',
+      'ss ' || v_num || ' (commercial)',
+      'ss 1–3', 'ss 1-3'
+    ];
+  END IF;
+
+  RETURN ARRAY(SELECT DISTINCT unnest(v_aliases));
+END;
+$$ LANGUAGE plpgsql IMMUTABLE;
+
+CREATE OR REPLACE FUNCTION public.is_academic_timetable_subject(p_subject TEXT)
+RETURNS BOOLEAN AS $$
+DECLARE
+  v_clean TEXT := lower(trim(regexp_replace(COALESCE(p_subject, ''), '\\s+', ' ', 'g')));
+BEGIN
+  IF v_clean IN (
+    '', '-', '—', '–', 'n/a', 'na', 'none', 'nil',
+    'break', 'short break', 'snack break', 'long break', 'long break & lunch',
+    'lunch', 'lunch break', 'rest', 'rest & play', 'play', 'play time',
+    'no exam', 'general revision', 'revision', 'assembly', 'morning assembly',
+    'friday assembly', 'devotion', 'morning devotion', 'dismissal', 'dismissal prep',
+    'closing', 'video & cartoons', 'club activities', 'sports & clubs',
+    'library period', 'weekly review', 'free period'
+  ) THEN
+    RETURN FALSE;
+  END IF;
+  RETURN TRUE;
+END;
+$$ LANGUAGE plpgsql IMMUTABLE;
+
+CREATE OR REPLACE VIEW public.v_class_timetable_subjects AS
+WITH exam_subjects AS (
+  SELECT DISTINCT
+    kv.key AS grade,
+    t.term,
+    trim(regexp_replace(kv.value, '\\s+', ' ', 'g')) AS subject,
+    'exam_timetable'::TEXT AS source
+  FROM public.timetables t,
+       jsonb_array_elements(COALESCE(t.periods->'rows', '[]'::jsonb)) AS r,
+       jsonb_each_text(COALESCE(r->'subjectsByGrade', '{}'::jsonb)) AS kv
+  WHERE t.grade LIKE '__EXAM__::%'
+    AND COALESCE((r->>'isBreak')::boolean, false) = false
+    AND public.is_academic_timetable_subject(kv.value)
+),
+class_subjects AS (
+  SELECT DISTINCT
+    t.grade,
+    t.term,
+    trim(regexp_replace(p->>'subject', '\\s+', ' ', 'g')) AS subject,
+    'class_timetable'::TEXT AS source
+  FROM public.timetables t,
+       jsonb_array_elements(
+         CASE WHEN jsonb_typeof(t.periods) = 'array' THEN t.periods ELSE '[]'::jsonb END
+       ) AS p
+  WHERE t.grade NOT LIKE '__EXAM__::%'
+    AND public.is_academic_timetable_subject(p->>'subject')
+)
+SELECT grade, term, subject, source FROM exam_subjects
+UNION ALL
+SELECT grade, term, subject, source FROM class_subjects;
+
+CREATE OR REPLACE FUNCTION public.get_timetable_subjects_for_grade(
+  p_grade TEXT,
+  p_term TEXT DEFAULT NULL
+)
+RETURNS TABLE(subject TEXT, source TEXT, term TEXT) AS $$
+DECLARE
+  v_aliases TEXT[] := public.get_grade_lookup_aliases(p_grade);
+  v_term TEXT := NULLIF(lower(trim(COALESCE(p_term, ''))), '');
+  v_has_exam BOOLEAN := FALSE;
+BEGIN
+  IF array_length(v_aliases, 1) IS NULL THEN
+    RETURN;
+  END IF;
+
+  SELECT EXISTS (
+    SELECT 1 FROM public.v_class_timetable_subjects v
+    WHERE v.source = 'exam_timetable'
+      AND lower(trim(v.grade)) = ANY(v_aliases)
+      AND (v_term IS NULL OR lower(trim(v.term)) = v_term)
+  ) INTO v_has_exam;
+
+  IF v_has_exam THEN
+    RETURN QUERY
+    SELECT DISTINCT ON (lower(v.subject))
+      v.subject, v.source, v.term
+    FROM public.v_class_timetable_subjects v
+    WHERE v.source = 'exam_timetable'
+      AND lower(trim(v.grade)) = ANY(v_aliases)
+      AND (v_term IS NULL OR lower(trim(v.term)) = v_term)
+    ORDER BY lower(v.subject), v.subject;
+    RETURN;
+  END IF;
+
+  RETURN QUERY
+  SELECT DISTINCT ON (lower(v.subject))
+    v.subject, v.source, v.term
+  FROM public.v_class_timetable_subjects v
+  WHERE v.source = 'class_timetable'
+    AND lower(trim(v.grade)) = ANY(v_aliases)
+    AND (
+      v_term IS NULL
+      OR lower(trim(v.term)) = v_term
+      OR NOT EXISTS (
+        SELECT 1 FROM public.v_class_timetable_subjects v2
+        WHERE v2.source = 'class_timetable'
+          AND lower(trim(v2.grade)) = ANY(v_aliases)
+          AND lower(trim(v2.term)) = v_term
+      )
+    )
+  ORDER BY lower(v.subject), v.subject;
+END;
+$$ LANGUAGE plpgsql STABLE SECURITY DEFINER;
+
+-- RPC: Atomically duplicate a course objective to other selected classes
+CREATE OR REPLACE FUNCTION public.duplicate_course_to_grades(
+  p_source_course_id TEXT,
+  p_target_grades TEXT[]
+)
+RETURNS JSONB AS $$
+DECLARE
+  v_src RECORD;
+  v_grade TEXT;
+  v_inserted INT := 0;
+BEGIN
+  SELECT * INTO v_src FROM public.courses WHERE id = p_source_course_id LIMIT 1;
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('success', false, 'error', 'Source course not found.');
+  END IF;
+
+  FOREACH v_grade IN ARRAY COALESCE(p_target_grades, '{}') LOOP
+    IF trim(COALESCE(v_grade, '')) <> '' THEN
+      INSERT INTO public.courses (id, name, grade, description, updated_at)
+      VALUES (
+        'crs-' || md5(lower(trim(v_src.name)) || '::' || lower(trim(v_grade))),
+        trim(v_src.name),
+        trim(v_grade),
+        v_src.description,
+        timezone('utc'::text, now())
+      )
+      ON CONFLICT ((lower(trim(name))), (lower(trim(grade)))) DO UPDATE SET
+        description = COALESCE(EXCLUDED.description, public.courses.description),
+        updated_at = timezone('utc'::text, now());
+      v_inserted := v_inserted + 1;
+    END IF;
+  END LOOP;
+
+  RETURN jsonb_build_object('success', true, 'synced_count', v_inserted);
+END;
+$$ LANGUAGE plpgsql SECURITY DEFINER;
+
+-- 5. ROW LEVEL SECURITY (Pre-Drop to Avoid Error 42710)
 ALTER TABLE public.courses ENABLE ROW LEVEL SECURITY;
 
 GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
@@ -2909,17 +3174,15 @@ DROP POLICY IF EXISTS "Admins and teachers manage courses" ON public.courses;
 CREATE POLICY "Admins and teachers manage courses" ON public.courses 
   FOR ALL USING (true) WITH CHECK (true);
 
--- 4. ENABLE REALTIME BROADCASTING
+-- 6. ENABLE REALTIME BROADCASTING
 ALTER TABLE public.courses REPLICA IDENTITY FULL;
 
 DO $$
 BEGIN
-  -- Create supabase_realtime publication if not present
   IF NOT EXISTS (SELECT 1 FROM pg_publication WHERE pubname = 'supabase_realtime') THEN
     CREATE PUBLICATION supabase_realtime;
   END IF;
 
-  -- Add public.courses to realtime publication if not already added
   IF NOT EXISTS (
     SELECT 1 FROM pg_publication_tables 
     WHERE pubname = 'supabase_realtime' AND schemaname = 'public' AND tablename = 'courses'
@@ -2928,27 +3191,34 @@ BEGIN
   END IF;
 END $$;
 
--- 5. INITIAL CURRICULUM SEED SUBJECTS (Basic to SS 3)
+-- 7. INITIAL CURRICULUM SEED SUBJECTS (Basic 1-5, JSS 1-3, Standalone SS 1-3 Science, Art & Commercial)
 INSERT INTO public.courses (id, name, grade, description)
 VALUES
-  ('crs-mth-p1', 'Mathematics', 'Primary 1', 'Basic arithmetic, counting, and simple shapes.'),
-  ('crs-eng-p1', 'English Language', 'Primary 1', 'Grammar, vocabulary, and basic phonetics.'),
-  ('crs-sci-p1', 'Basic Science', 'Primary 1', 'Introductory environmental and natural science.'),
+  ('crs-mth-b1', 'Mathematics', 'Basic 1', 'Basic arithmetic, counting, and simple shapes.'),
+  ('crs-eng-b1', 'English Language', 'Basic 1', 'Grammar, vocabulary, and basic phonetics.'),
+  ('crs-sci-b1', 'Basic Science & Technology', 'Basic 1', 'Introductory environmental and natural science.'),
   ('crs-mth-b5', 'Mathematics', 'Basic 5', 'Fractions, decimals, word problems, and basic geometry.'),
   ('crs-eng-b5', 'English Language', 'Basic 5', 'Comprehension, essay writing, and grammar.'),
   ('crs-sci-b5', 'Basic Science & Technology', 'Basic 5', 'Living things, physical processes, and energy.'),
   ('crs-mth-j1', 'Mathematics', 'JSS 1', 'Algebraic processes, geometry, and number bases.'),
   ('crs-eng-j1', 'English Language', 'JSS 1', 'Grammar, oral English, and composition.'),
   ('crs-btech-j1', 'Basic Technology', 'JSS 1', 'Woodwork, technical drawing, and materials.'),
-  ('crs-phy-s1', 'Physics', 'SSS 1', 'Mechanics, heat, and measurements in science.'),
-  ('crs-chm-s1', 'Chemistry', 'SSS 1', 'Atomic structure, chemical equations, and states of matter.'),
-  ('crs-bio-s1', 'Biology', 'SSS 1', 'Cell biology, taxonomy, and plant physiology.'),
-  ('crs-mth-s3', 'General Mathematics', 'SSS 3', 'Trigonometry, calculus, and WAEC/NECO revision.'),
-  ('crs-eng-s3', 'English Language', 'SSS 3', 'Lexis and structure, summary writing, and comprehension.')
+  ('crs-phy-s1-sci', 'Physics', 'SS 1 (Science)', 'Mechanics, heat, and measurements in science.'),
+  ('crs-chm-s1-sci', 'Chemistry', 'SS 1 (Science)', 'Atomic structure, chemical equations, and states of matter.'),
+  ('crs-bio-s1-sci', 'Biology', 'SS 1 (Science)', 'Cell biology, taxonomy, and plant physiology.'),
+  ('crs-lit-s1-art', 'Literature-in-English', 'SS 1 (Art)', 'African & non-African prose, drama, and poetry.'),
+  ('crs-gov-s1-art', 'Government', 'SS 1 (Art)', 'Political concepts, constitutions, and civic institutions.'),
+  ('crs-crs-s1-art', 'Christian Religious Studies (CRS)', 'SS 1 (Art)', 'Old & New Testament leadership and moral teachings.'),
+  ('crs-com-s1-com', 'Commerce', 'SS 1 (Commercial)', 'Trade, aids to trade, business organization, and banking.'),
+  ('crs-acc-s1-com', 'Financial Accounting', 'SS 1 (Commercial)', 'Double-entry bookkeeping, ledgers, and trial balance.'),
+  ('crs-eco-s1-com', 'Economics', 'SS 1 (Commercial)', 'Basic economic concepts, demand, supply, and production.'),
+  ('crs-mth-s3-sci', 'Mathematics', 'SS 3 (Science)', 'Trigonometry, calculus, and WAEC/NECO revision.'),
+  ('crs-eng-s3-sci', 'English Language', 'SS 3 (Science)', 'Lexis and structure, summary writing, and comprehension.')
 ON CONFLICT (id) DO UPDATE SET
   name = EXCLUDED.name,
   grade = EXCLUDED.grade,
-  description = EXCLUDED.description;
+  description = EXCLUDED.description,
+  updated_at = timezone('utc'::text, now());
 `;
 
 export const copyCoursesRealtimeSql = async (): Promise<boolean> => {
@@ -2983,7 +3253,7 @@ export const downloadCoursesRealtimeSql = (): void => {
 };
 
 // ==============================================================================
-// GOD'S HAND MODEL SCHOOL - STAFF CLASS & SUBJECT ASSIGNMENT SQL
+// GOD'S HAND MODEL SCHOOL - STAFF CLASS, SUBJECT & TIMETABLE ASSIGNMENT SQL
 // ==============================================================================
 export const SUPABASE_STAFF_ASSIGNMENT_SQL = `-- ==============================================================================
 -- GOD'S HAND INTERNATIONAL MODEL SCHOOL - STAFF CLASS & SUBJECT ASSIGNMENT SQL
@@ -2991,49 +3261,88 @@ export const SUPABASE_STAFF_ASSIGNMENT_SQL = `-- ===============================
 -- Motto: Have Faith In God
 -- ==============================================================================
 -- PURPOSE:
--- Allows School Administrator to choose either to:
---   1. Assign Class(es) to a Class Teacher (Attendance, class broadsheet, conduct)
---   2. Assign Subject(s) to a Subject Teacher (Continuous Assessment CA 40% & Exam 60%)
---   3. Assign Both Class and Subject(s) to Class & Subject Teachers
+-- Syncs all staff capabilities in Supabase PostgreSQL:
+--   1. Assignment Role: Class Teacher, Subject Teacher, or Both
+--   2. Designated Class Teacher Grade (class_teacher_grade)
+--   3. Assigned Classes (assigned_grades) with standalone SS 1-3 Science, Art, Commercial
+--   4. Assigned Subjects (assigned_subjects) & Assigned Courses (assigned_courses)
+--   5. Student Creation Permission (can_create_students) & Portal Pages (allowed_pages)
+--   6. Timetable-Enforced Staff Subject Lookup (get_staff_timetable_subjects)
 -- ==============================================================================
 
 -- 1. SAFE SCHEMA UPGRADES FOR TEACHER ACCOUNTS TABLE
 ALTER TABLE public.teacher_accounts 
-  ADD COLUMN IF NOT EXISTS assignment_role TEXT DEFAULT 'class_teacher' 
-  CHECK (assignment_role IN ('class_teacher', 'subject_teacher', 'both'));
+  ADD COLUMN IF NOT EXISTS assignment_role TEXT DEFAULT 'class_teacher';
 
-ALTER TABLE public.teacher_accounts 
-  ADD COLUMN IF NOT EXISTS assigned_subjects TEXT[] DEFAULT '{}';
+DO $$
+BEGIN
+  ALTER TABLE public.teacher_accounts DROP CONSTRAINT IF EXISTS teacher_accounts_assignment_role_check;
+  ALTER TABLE public.teacher_accounts ADD CONSTRAINT teacher_accounts_assignment_role_check
+    CHECK (assignment_role IN ('class_teacher', 'subject_teacher', 'both'));
+EXCEPTION WHEN OTHERS THEN NULL;
+END $$;
 
-ALTER TABLE public.teacher_accounts 
-  ADD COLUMN IF NOT EXISTS assigned_grades TEXT[] DEFAULT '{}';
+ALTER TABLE public.teacher_accounts ADD COLUMN IF NOT EXISTS class_teacher_grade TEXT;
+ALTER TABLE public.teacher_accounts ADD COLUMN IF NOT EXISTS assigned_subjects TEXT[] DEFAULT '{}';
+ALTER TABLE public.teacher_accounts ADD COLUMN IF NOT EXISTS assigned_grades TEXT[] DEFAULT '{}';
+ALTER TABLE public.teacher_accounts ADD COLUMN IF NOT EXISTS assigned_courses TEXT[] DEFAULT '{}';
+ALTER TABLE public.teacher_accounts ADD COLUMN IF NOT EXISTS can_create_students BOOLEAN DEFAULT FALSE;
+ALTER TABLE public.teacher_accounts ADD COLUMN IF NOT EXISTS allowed_pages TEXT[] DEFAULT '{"overview", "parentMessages", "attendanceScanning", "attendance", "students", "timetable", "termStats", "grading", "courses"}';
+ALTER TABLE public.teacher_accounts ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now());
 
-ALTER TABLE public.teacher_accounts 
-  ADD COLUMN IF NOT EXISTS assigned_courses TEXT[] DEFAULT '{}';
+-- 2. MIGRATE LEGACY SSS COMBINED GRADES IN STAFF ACCOUNTS TO STANDALONE ART / COMMERCIAL
+DO $$
+DECLARE
+  v_rec RECORD;
+  v_new_grades TEXT[];
+  v_g TEXT;
+  v_num TEXT;
+BEGIN
+  FOR v_rec IN SELECT id, assigned_grades, class_teacher_grade FROM public.teacher_accounts LOOP
+    v_new_grades := ARRAY[]::TEXT[];
+    FOREACH v_g IN ARRAY COALESCE(v_rec.assigned_grades, '{}') LOOP
+      IF v_g ~* '^sss?\\s*([1-3])\\s*\\(commerce\\s*(?:&|and)\\s*arts?\\)$' THEN
+        v_num := regexp_replace(v_g, '^sss?\\s*([1-3]).*$', '\\1', 'i');
+        v_new_grades := array_append(v_new_grades, 'SS ' || v_num || ' (Art)');
+        v_new_grades := array_append(v_new_grades, 'SS ' || v_num || ' (Commercial)');
+      ELSE
+        v_new_grades := array_append(v_new_grades, v_g);
+      END IF;
+    END LOOP;
 
-ALTER TABLE public.teacher_accounts 
-  ADD COLUMN IF NOT EXISTS can_create_students BOOLEAN DEFAULT FALSE;
+    UPDATE public.teacher_accounts
+    SET
+      assigned_grades = ARRAY(SELECT DISTINCT unnest(v_new_grades)),
+      class_teacher_grade = CASE
+        WHEN class_teacher_grade ~* '^sss?\\s*([1-3])\\s*\\(commerce\\s*(?:&|and)\\s*arts?\\)$'
+          THEN 'SS ' || regexp_replace(class_teacher_grade, '^sss?\\s*([1-3]).*$', '\\1', 'i') || ' (Art)'
+        ELSE class_teacher_grade
+      END
+    WHERE id = v_rec.id;
+  END LOOP;
+END $$;
 
-ALTER TABLE public.teacher_accounts 
-  ADD COLUMN IF NOT EXISTS allowed_pages TEXT[] DEFAULT '{"overview", "parentMessages", "attendanceScanning", "attendance", "students", "timetable", "termStats", "grading", "courses"}';
-
--- 2. PERFORMANCE INDEXES FOR FASTER LOOKUPS
+-- 3. PERFORMANCE INDEXES FOR FASTER LOOKUPS
 CREATE INDEX IF NOT EXISTS idx_teacher_assignment_role ON public.teacher_accounts(assignment_role);
+CREATE INDEX IF NOT EXISTS idx_teacher_class_teacher_grade ON public.teacher_accounts(class_teacher_grade);
 CREATE INDEX IF NOT EXISTS idx_teacher_assigned_grades ON public.teacher_accounts USING GIN(assigned_grades);
 CREATE INDEX IF NOT EXISTS idx_teacher_assigned_subjects ON public.teacher_accounts USING GIN(assigned_subjects);
+CREATE INDEX IF NOT EXISTS idx_teacher_assigned_courses ON public.teacher_accounts USING GIN(assigned_courses);
 
--- 3. STORED PROCEDURE: ATOMIC TEACHER ASSIGNMENT CONFIGURATION
+-- 4. STORED PROCEDURE: ATOMIC TEACHER ROLE, CLASS TEACHER, CLASSES & SUBJECTS ASSIGNMENT
 CREATE OR REPLACE FUNCTION public.assign_teacher_role_and_curriculum(
   p_teacher_id TEXT,
   p_assignment_role TEXT,
   p_assigned_classes TEXT[] DEFAULT '{}',
-  p_assigned_subjects TEXT[] DEFAULT '{}'
+  p_assigned_subjects TEXT[] DEFAULT '{}',
+  p_class_teacher_grade TEXT DEFAULT NULL,
+  p_assigned_courses TEXT[] DEFAULT NULL,
+  p_can_create_students BOOLEAN DEFAULT NULL
 )
 RETURNS JSONB AS $$
 DECLARE
   v_updated RECORD;
 BEGIN
-  -- Validate assignment role
   IF p_assignment_role NOT IN ('class_teacher', 'subject_teacher', 'both') THEN
     RETURN jsonb_build_object(
       'success', false,
@@ -3044,10 +3353,13 @@ BEGIN
   UPDATE public.teacher_accounts
   SET
     assignment_role = p_assignment_role,
-    assigned_grades = p_assigned_classes,
-    assigned_subjects = p_assigned_subjects,
+    class_teacher_grade = NULLIF(trim(COALESCE(p_class_teacher_grade, '')), ''),
+    assigned_grades = COALESCE(p_assigned_classes, '{}'),
+    assigned_subjects = COALESCE(p_assigned_subjects, '{}'),
+    assigned_courses = COALESCE(p_assigned_courses, assigned_courses),
+    can_create_students = COALESCE(p_can_create_students, can_create_students),
     updated_at = timezone('utc'::text, now())
-  WHERE id = p_teacher_id OR username = p_teacher_id
+  WHERE id = p_teacher_id OR lower(username) = lower(p_teacher_id)
   RETURNING * INTO v_updated;
 
   IF NOT FOUND THEN
@@ -3057,22 +3369,23 @@ BEGIN
     );
   END IF;
 
-  -- Audit log into admin realtime stream
   INSERT INTO public.admin_realtime_events (
-    action, details, performed_by, grade, payload, timestamp
+    action, details, performed_by, payload, timestamp
   ) VALUES (
     'TEACHER_ASSIGNMENT_UPDATED',
-    'Assigned ' || v_updated.username || ' as ' || REPLACE(p_assignment_role, '_', ' ') || 
-    ' (Classes: ' || array_to_string(p_assigned_classes, ', ') || 
-    ' | Subjects: ' || array_to_string(p_assigned_subjects, ', ') || ')',
+    'Assigned ' || v_updated.username || ' as ' || REPLACE(p_assignment_role, '_', ' ') ||
+    CASE WHEN v_updated.class_teacher_grade IS NOT NULL THEN ' [Class Teacher: ' || v_updated.class_teacher_grade || ']' ELSE '' END ||
+    ' (Classes: ' || array_to_string(v_updated.assigned_grades, ', ') ||
+    ' | Subjects: ' || array_to_string(v_updated.assigned_subjects, ', ') || ')',
     'School Administrator',
-    CASE WHEN array_length(p_assigned_classes, 1) > 0 THEN p_assigned_classes[1] ELSE 'All Classes' END,
     jsonb_build_object(
       'teacher_id', v_updated.id,
       'username', v_updated.username,
-      'assignment_role', p_assignment_role,
-      'assigned_classes', p_assigned_classes,
-      'assigned_subjects', p_assigned_subjects
+      'assignment_role', v_updated.assignment_role,
+      'class_teacher_grade', v_updated.class_teacher_grade,
+      'assigned_classes', v_updated.assigned_grades,
+      'assigned_subjects', v_updated.assigned_subjects,
+      'can_create_students', v_updated.can_create_students
     ),
     timezone('utc'::text, now())
   );
@@ -3083,15 +3396,66 @@ BEGIN
     'teacher_id', v_updated.id,
     'username', v_updated.username,
     'assignment_role', v_updated.assignment_role,
+    'class_teacher_grade', v_updated.class_teacher_grade,
     'assigned_grades', v_updated.assigned_grades,
-    'assigned_subjects', v_updated.assigned_subjects
+    'assigned_subjects', v_updated.assigned_subjects,
+    'can_create_students', v_updated.can_create_students
   );
 END;
 $$ LANGUAGE plpgsql SECURITY DEFINER;
 
--- 4. REALTIME REPLICATION CONFIGURATION
+-- 5. RPC: TIMETABLE-SCOPED SUBJECTS FOR STAFF PANEL (ONLY SUBJECTS IN CLASS TIMETABLE)
+CREATE OR REPLACE FUNCTION public.get_staff_timetable_subjects(
+  p_teacher_username TEXT,
+  p_grade TEXT DEFAULT NULL,
+  p_term TEXT DEFAULT NULL
+)
+RETURNS TABLE(grade TEXT, subject TEXT, source TEXT, term TEXT) AS $$
+DECLARE
+  v_assigned_grades TEXT[];
+BEGIN
+  SELECT ta.assigned_grades INTO v_assigned_grades
+  FROM public.teacher_accounts ta
+  WHERE lower(trim(ta.username)) = lower(trim(COALESCE(p_teacher_username, '')))
+  LIMIT 1;
+
+  IF p_grade IS NOT NULL AND trim(p_grade) <> '' THEN
+    IF v_assigned_grades IS NOT NULL AND array_length(v_assigned_grades, 1) > 0 THEN
+      IF NOT EXISTS (
+        SELECT 1 FROM unnest(v_assigned_grades) ag
+        WHERE lower(trim(ag)) = ANY(public.get_grade_lookup_aliases(p_grade))
+      ) THEN
+        RETURN;
+      END IF;
+    END IF;
+
+    RETURN QUERY
+    SELECT p_grade AS grade, s.subject, s.source, s.term
+    FROM public.get_timetable_subjects_for_grade(p_grade, p_term) s;
+    RETURN;
+  END IF;
+
+  IF v_assigned_grades IS NULL OR array_length(v_assigned_grades, 1) IS NULL THEN
+    RETURN;
+  END IF;
+
+  RETURN QUERY
+  SELECT g.grade_name AS grade, s.subject, s.source, s.term
+  FROM unnest(v_assigned_grades) AS g(grade_name)
+  CROSS JOIN LATERAL public.get_timetable_subjects_for_grade(g.grade_name, p_term) s
+  ORDER BY g.grade_name, s.subject;
+END;
+$$ LANGUAGE plpgsql STABLE SECURITY DEFINER;
+
+-- 6. REALTIME REPLICATION CONFIGURATION
+ALTER TABLE public.teacher_accounts REPLICA IDENTITY FULL;
+
 DO $$
 BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_publication WHERE pubname = 'supabase_realtime') THEN
+    CREATE PUBLICATION supabase_realtime;
+  END IF;
+
   IF NOT EXISTS (
     SELECT 1 FROM pg_publication_tables 
     WHERE pubname = 'supabase_realtime' AND schemaname = 'public' AND tablename = 'teacher_accounts'
@@ -3099,16 +3463,6 @@ BEGIN
     ALTER PUBLICATION supabase_realtime ADD TABLE public.teacher_accounts;
   END IF;
 END $$;
-
--- 5. SAMPLE QUERIES FOR SCHOOL ADMINISTRATIVE AUDIT
--- Query A: Get all Class Teachers and their assigned classes
--- SELECT username, assigned_grades FROM public.teacher_accounts WHERE assignment_role IN ('class_teacher', 'both');
-
--- Query B: Get all Subject Teachers and their assigned subjects
--- SELECT username, assigned_subjects, assigned_grades FROM public.teacher_accounts WHERE assignment_role IN ('subject_teacher', 'both');
-
--- Query C: Find the Mathematics Teacher(s)
--- SELECT username, assignment_role, assigned_grades FROM public.teacher_accounts WHERE assigned_subjects @> ARRAY['Mathematics'];
 `;
 
 export const copyStaffAssignmentSql = async (): Promise<boolean> => {

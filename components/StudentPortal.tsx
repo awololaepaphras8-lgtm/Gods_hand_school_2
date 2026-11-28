@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { FeeStructure, GradeLevel, FeePayment, PaymentType, SchoolBankAccountConfig } from '../types';
-import { GRADE_GROUPS, DEFAULT_BANK_ACCOUNT_CONFIG } from '../constants';
+import { GRADE_GROUPS, DEFAULT_BANK_ACCOUNT_CONFIG, SSS_BASE_CLASSES, SSS_STREAMS, SssStream } from '../constants';
 
 interface StudentPortalProps {
   fees: FeeStructure;
@@ -31,6 +31,9 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   const [name, setName] = useState(currentStudentName || '');
   const [email, setEmail] = useState('');
   const [grade, setGrade] = useState<GradeLevel>(currentStudentGrade || 'Primary 1');
+  const [selectedBaseGrade, setSelectedBaseGrade] = useState<string>(currentStudentGrade || 'Primary 1');
+  const [selectedSssStream, setSelectedSssStream] = useState<SssStream | ''>('');
+  const [gradeSelectError, setGradeSelectError] = useState('');
   const [paymentType, setPaymentType] = useState<PaymentType>('full');
   const [refId, setRefId] = useState('');
 
@@ -54,11 +57,17 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
     }
   }, [hasPaidFirst, hasPaidFull]);
 
+  const isGuestSssSelected = !currentStudentId && (SSS_BASE_CLASSES as readonly string[]).includes(selectedBaseGrade);
   const totalFee = fees[grade] || 30000;
   const amountToPay = paymentType === 'full' ? totalFee : totalFee / 2;
 
   const handleApply = (e: React.FormEvent) => {
     e.preventDefault();
+    setGradeSelectError('');
+    if (isGuestSssSelected && !selectedSssStream) {
+      setGradeSelectError(`Please choose whether this ${selectedBaseGrade} student is in Science, Art, or Commercial.`);
+      return;
+    }
     if (name && (currentStudentId || email) && grade) {
       if (!payerName) setPayerName(name);
       setStep('payment');
@@ -194,23 +203,80 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
             </div>
 
             {!currentStudentId && (
-              <div>
-                <label className="block text-xs font-black text-slate-500 uppercase tracking-wider mb-2 break-words">
-                  Select Pupil / Student Grade *
-                </label>
-                <select 
-                  value={grade}
-                  onChange={(e) => setGrade(e.target.value as GradeLevel)}
-                  className="w-full min-h-[44px] px-4 py-3 border-2 border-slate-200 rounded-xl font-black text-sm text-blue-950 bg-white focus:border-blue-900 outline-none transition-all"
-                >
-                  {GRADE_GROUPS.map(group => (
-                    <optgroup key={group.name} label={group.name}>
-                      {group.levels.map(level => (
-                        <option key={level} value={level}>{level} — (₦{fees[level]?.toLocaleString() || 'N/A'})</option>
-                      ))}
+              <div className="space-y-3">
+                <div>
+                  <label className="block text-xs font-black text-slate-500 uppercase tracking-wider mb-2 break-words">
+                    Select Pupil / Student Grade *
+                  </label>
+                  <select 
+                    value={selectedBaseGrade}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setSelectedBaseGrade(val);
+                      setGradeSelectError('');
+                      if ((SSS_BASE_CLASSES as readonly string[]).includes(val)) {
+                        setSelectedSssStream('');
+                        setGrade(`${val} (Science)` as GradeLevel);
+                      } else {
+                        setSelectedSssStream('');
+                        setGrade(val as GradeLevel);
+                      }
+                    }}
+                    className="w-full min-h-[44px] px-4 py-3 border-2 border-slate-200 rounded-xl font-black text-sm text-blue-950 bg-white focus:border-blue-900 outline-none transition-all"
+                  >
+                    {GRADE_GROUPS.filter(g => g.name !== 'Senior Secondary').map(group => (
+                      <optgroup key={group.name} label={group.name}>
+                        {group.levels.map(level => (
+                          <option key={level} value={level}>{level} — (₦{fees[level]?.toLocaleString() || 'N/A'})</option>
+                        ))}
+                      </optgroup>
+                    ))}
+                    <optgroup label="Senior Secondary (Select to choose Science, Art, or Commercial)">
+                      <option value="SS 1">SS 1 — Senior Secondary 1</option>
+                      <option value="SS 2">SS 2 — Senior Secondary 2</option>
+                      <option value="SS 3">SS 3 — Senior Secondary 3</option>
                     </optgroup>
-                  ))}
-                </select>
+                  </select>
+                </div>
+
+                {isGuestSssSelected && (
+                  <div className="p-4 bg-purple-50 border-2 border-purple-200 rounded-2xl space-y-2.5">
+                    <label className="block text-xs font-black text-purple-950 uppercase tracking-wider">
+                      Which {selectedBaseGrade} Department? * (Science / Art / Commercial)
+                    </label>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      {SSS_STREAMS.map(stream => {
+                        const targetGrade = `${selectedBaseGrade} (${stream})` as GradeLevel;
+                        const selected = selectedSssStream === stream;
+                        const icon = stream === 'Science' ? '🔬' : stream === 'Art' ? '🎨' : '💼';
+                        return (
+                          <button
+                            key={stream}
+                            type="button"
+                            onClick={() => {
+                              setSelectedSssStream(stream);
+                              setGrade(targetGrade);
+                              setGradeSelectError('');
+                            }}
+                            className={`min-h-[44px] px-3 py-2.5 rounded-xl border-2 font-black text-xs uppercase tracking-wider flex flex-col items-center justify-center transition-all ${
+                              selected
+                                ? 'bg-blue-900 text-yellow-400 border-blue-950 shadow-md'
+                                : 'bg-white text-blue-950 border-purple-200 hover:border-blue-500'
+                            }`}
+                          >
+                            <span>{icon} {stream}</span>
+                            <span className={`text-[10px] font-bold ${selected ? 'text-yellow-200' : 'text-slate-500'}`}>
+                              ₦{(fees[targetGrade] || 57000).toLocaleString()}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {gradeSelectError && (
+                      <p className="text-xs font-bold text-rose-700">{gradeSelectError}</p>
+                    )}
+                  </div>
+                )}
               </div>
             )}
 

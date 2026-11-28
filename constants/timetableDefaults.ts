@@ -21,7 +21,11 @@ export const STANDARD_PERIOD_TIMES = [
 ];
 
 export const createDefaultClassTimetable = (grade: GradeLevel, term: string = 'First Term'): ClassTimetable => {
-  const isSecondary = grade.startsWith('JSS') || grade.startsWith('SS');
+  const lower = (grade || '').toLowerCase();
+  const isJss = lower.startsWith('jss');
+  const isSsScience = lower.startsWith('ss') && lower.includes('science');
+  const isSsArt = lower.startsWith('ss') && /\((art|arts)\)/i.test(lower);
+  const isSsCommercial = lower.startsWith('ss') && /\((commercial|commerce)\)/i.test(lower);
   const isEarlyYears = grade.startsWith('Crèche') || grade.startsWith('Pre') || grade.startsWith('Nursery') || grade.startsWith('KG');
 
   const subjectRotation: Record<string, string[]> = isEarlyYears ? {
@@ -30,7 +34,25 @@ export const createDefaultClassTimetable = (grade: GradeLevel, term: string = 'F
     Wednesday: ['Bible Stories', 'Phonics & Speech', 'Snack Break', 'Writing Skills', 'Handwriting', 'Lunch', 'Games & Outdoor', 'Rest'],
     Thursday: ['Science & Discovery', 'Number Work', 'Snack Break', 'Rhymes & Poetry', 'Fine Motor Skills', 'Lunch', 'Video & Cartoons', 'Play'],
     Friday: ['Mental Math', 'Language Drill', 'Snack Break', 'Spelling Bee', 'Morals & Manners', 'Lunch', 'Friday Assembly', 'Dismissal Prep']
-  } : isSecondary ? {
+  } : isSsScience ? {
+    Monday: ['Mathematics', 'English Language', 'Short Break', 'Physics', 'Chemistry', 'Long Break & Lunch', 'Biology', 'Civic Education'],
+    Tuesday: ['English Language', 'Mathematics', 'Short Break', 'Chemistry', 'Further Mathematics', 'Long Break & Lunch', 'Computer Studies / ICT', 'Agricultural Science'],
+    Wednesday: ['Physics', 'Biology', 'Short Break', 'Mathematics', 'Geography', 'Long Break & Lunch', 'Technical Drawing', 'Civic Education'],
+    Thursday: ['Further Mathematics', 'Chemistry', 'Short Break', 'English Language', 'Physics', 'Long Break & Lunch', 'Economics', 'Library Period'],
+    Friday: ['Biology Practical', 'Physics Practical', 'Short Break', 'Chemistry Practical', 'Mathematics', 'Long Break & Lunch', 'Sports & Clubs', 'Weekly Review']
+  } : isSsArt ? {
+    Monday: ['Mathematics', 'English Language', 'Short Break', 'Literature-in-English', 'Government', 'Long Break & Lunch', 'Civic Education', 'Christian Religious Studies (CRS)'],
+    Tuesday: ['English Language', 'Mathematics', 'Short Break', 'Government', 'Yoruba Language', 'Long Break & Lunch', 'Economics', 'History'],
+    Wednesday: ['Literature-in-English', 'Civic Education', 'Short Break', 'Mathematics', 'French', 'Long Break & Lunch', 'Christian Religious Studies (CRS)', 'Biology'],
+    Thursday: ['Government', 'English Language', 'Short Break', 'Yoruba Language', 'Literature-in-English', 'Long Break & Lunch', 'Economics', 'Library Period'],
+    Friday: ['English Composition', 'Civic Education', 'Short Break', 'Christian Religious Studies (CRS)', 'Mathematics', 'Long Break & Lunch', 'Sports & Clubs', 'Weekly Review']
+  } : isSsCommercial ? {
+    Monday: ['Mathematics', 'English Language', 'Short Break', 'Commerce', 'Financial Accounting', 'Long Break & Lunch', 'Economics', 'Civic Education'],
+    Tuesday: ['English Language', 'Mathematics', 'Short Break', 'Financial Accounting', 'Commerce', 'Long Break & Lunch', 'Computer Studies / ICT', 'Government'],
+    Wednesday: ['Economics', 'Commerce', 'Short Break', 'Mathematics', 'Financial Accounting', 'Long Break & Lunch', 'Civic Education', 'Agricultural Science'],
+    Thursday: ['Financial Accounting', 'English Language', 'Short Break', 'Economics', 'Commerce', 'Long Break & Lunch', 'Computer Studies / ICT', 'Library Period'],
+    Friday: ['Commerce Drill', 'Accounting Practice', 'Short Break', 'Economics', 'Mathematics', 'Long Break & Lunch', 'Sports & Clubs', 'Weekly Review']
+  } : isJss ? {
     Monday: ['Mathematics', 'English Language', 'Short Break', 'Basic Science', 'Social Studies', 'Long Break & Lunch', 'Civic Education', 'Agricultural Science'],
     Tuesday: ['English Language', 'Mathematics', 'Short Break', 'Basic Technology', 'Business Studies', 'Long Break & Lunch', 'ICT / Computer Studies', 'Christian Rel. Studies'],
     Wednesday: ['Basic Science', 'Physical & Health Ed', 'Short Break', 'Mathematics', 'Yoruba / French', 'Long Break & Lunch', 'Home Economics', 'Music / Fine Art'],
@@ -98,6 +120,15 @@ export const INITIAL_DEFAULT_TIMETABLES: ClassTimetable[] = [
   createDefaultClassTimetable('JSS 1', 'First Term'),
   createDefaultClassTimetable('JSS 2', 'First Term'),
   createDefaultClassTimetable('JSS 3', 'First Term'),
+  createDefaultClassTimetable('SS 1 (Science)', 'First Term'),
+  createDefaultClassTimetable('SS 1 (Art)', 'First Term'),
+  createDefaultClassTimetable('SS 1 (Commercial)', 'First Term'),
+  createDefaultClassTimetable('SS 2 (Science)', 'First Term'),
+  createDefaultClassTimetable('SS 2 (Art)', 'First Term'),
+  createDefaultClassTimetable('SS 2 (Commercial)', 'First Term'),
+  createDefaultClassTimetable('SS 3 (Science)', 'First Term'),
+  createDefaultClassTimetable('SS 3 (Art)', 'First Term'),
+  createDefaultClassTimetable('SS 3 (Commercial)', 'First Term'),
   createDefaultClassTimetable('Nursery 1', 'First Term'),
   createDefaultClassTimetable('Nursery 2', 'First Term')
 ];

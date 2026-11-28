@@ -12,6 +12,9 @@ import {
 } from '../types';
 import { UserOnlineStatusBadge } from './UserOnlineStatusBadge';
 import { OFFICIAL_SCHOOL_DOMAIN } from '../constants';
+import { FormattedChatText } from './FormattedChatText';
+import { AutoExpandChatTextarea } from './AutoExpandChatTextarea';
+import { normalizeChatMessage } from '../utils/chatFormatting';
 
 interface SchoolCommunityHubProps {
   currentUserRole: UserRole;
@@ -774,14 +777,15 @@ export const SchoolCommunityHub: React.FC<SchoolCommunityHubProps> = ({
   // Handle send community chat
   const handleSendChat = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    if (!chatInput.trim()) return;
+    const formattedMessage = normalizeChatMessage(chatInput);
+    if (!formattedMessage) return;
 
     onSendChatMessage({
       channelId: selectedChannelId,
       senderId: currentUserId || currentUserName || 'USER',
       senderName: currentUserName || (currentUserRole === UserRole.ADMIN ? 'Administrator' : 'School Member'),
       senderRole: currentUserRole,
-      message: chatInput.trim()
+      message: formattedMessage
     });
 
     setChatInput('');
@@ -1301,12 +1305,21 @@ export const SchoolCommunityHub: React.FC<SchoolCommunityHubProps> = ({
                       >
                         {isEditing ? (
                           <div className="space-y-2 select-text cursor-auto" onClick={e => e.stopPropagation()}>
-                            <textarea
-                              rows={2}
+                            <AutoExpandChatTextarea
+                              minRows={2}
+                              maxHeightPx={220}
                               value={editingMessageText}
-                              onChange={e => setEditingMessageText(e.target.value)}
+                              onChange={setEditingMessageText}
+                              onSend={() => {
+                                const cleaned = normalizeChatMessage(editingMessageText);
+                                if (cleaned) {
+                                  if (onEditChatMessage) onEditChatMessage(msg.id, cleaned);
+                                  setEditingMessageId(null);
+                                }
+                              }}
                               className="w-full p-2.5 bg-white text-slate-900 rounded-xl text-xs sm:text-sm font-medium border-2 border-yellow-400 outline-none"
                               autoFocus
+                              ariaLabel="Edit message"
                             />
                             <div className="flex flex-wrap items-center justify-end gap-2">
                               <button
@@ -1319,8 +1332,9 @@ export const SchoolCommunityHub: React.FC<SchoolCommunityHubProps> = ({
                               <button
                                 type="button"
                                 onClick={() => {
-                                  if (editingMessageText.trim()) {
-                                    if (onEditChatMessage) onEditChatMessage(msg.id, editingMessageText.trim());
+                                  const cleaned = normalizeChatMessage(editingMessageText);
+                                  if (cleaned) {
+                                    if (onEditChatMessage) onEditChatMessage(msg.id, cleaned);
                                     setEditingMessageId(null);
                                   }
                                 }}
@@ -1332,9 +1346,11 @@ export const SchoolCommunityHub: React.FC<SchoolCommunityHubProps> = ({
                           </div>
                         ) : (
                           <div className="space-y-2">
-                            <p className="text-xs sm:text-sm whitespace-pre-wrap break-words leading-relaxed font-medium">
-                              {msg.message}
-                            </p>
+                            <FormattedChatText
+                              text={msg.message}
+                              variant={isSentByMe ? 'inverted' : 'light'}
+                              className="text-xs sm:text-sm font-medium"
+                            />
                             {/* Non-overlapping inline footer action trigger */}
                             {!isSelectionMode && (
                               <div className="flex items-center justify-end gap-1.5 pt-1 border-t border-black/10 dark:border-white/10">
@@ -1423,7 +1439,7 @@ export const SchoolCommunityHub: React.FC<SchoolCommunityHubProps> = ({
                   <button
                     key={emoji}
                     type="button"
-                    onClick={() => setChatInput(prev => prev + ' ' + emoji)}
+                    onClick={() => setChatInput(prev => (prev ? `${prev} ${emoji}` : emoji))}
                     className="min-w-[44px] min-h-[44px] rounded-full bg-white hover:bg-slate-100 border border-slate-200 flex items-center justify-center text-sm shadow-xs transition-all active:scale-95"
                   >
                     {emoji}
@@ -1434,27 +1450,34 @@ export const SchoolCommunityHub: React.FC<SchoolCommunityHubProps> = ({
 
             {/* Message Composer or Administrative Notice */}
             {canPostInActiveChannel ? (
-              <form onSubmit={handleSendChat} className="bg-white rounded-3xl p-4 border-2 border-slate-100 shadow-lg flex flex-wrap sm:flex-nowrap items-center gap-3">
-                <input
-                  type="text"
-                  value={chatInput}
-                  onChange={e => setChatInput(e.target.value)}
-                  placeholder={`Message #${activeChannel?.name}...`}
-                  className="flex-1 w-full sm:w-auto min-h-[44px] px-4 py-3 bg-slate-50 border border-slate-200 rounded-2xl text-xs sm:text-sm font-medium text-slate-900 placeholder-slate-400 focus:outline-none focus:border-blue-900 focus:bg-white transition-all"
-                />
+              <form onSubmit={handleSendChat} className="bg-white rounded-3xl p-4 border-2 border-slate-100 shadow-lg space-y-2">
+                <div className="flex flex-wrap sm:flex-nowrap items-end gap-3">
+                  <AutoExpandChatTextarea
+                    minRows={1}
+                    maxHeightPx={220}
+                    value={chatInput}
+                    onChange={setChatInput}
+                    onSend={() => handleSendChat()}
+                    placeholder={`Message #${activeChannel?.name}... (Press Enter for a new line)`}
+                    className="flex-1 w-full sm:w-auto min-h-[44px] px-4 py-3 bg-slate-50 border border-slate-200 rounded-2xl text-xs sm:text-sm font-medium text-slate-900 placeholder-slate-400 focus:outline-none focus:border-blue-900 focus:bg-white leading-relaxed"
+                  />
 
-                <button
-                  type="submit"
-                  disabled={!chatInput.trim()}
-                  className={`w-full sm:w-auto min-h-[44px] px-6 py-3 rounded-2xl font-black text-xs uppercase tracking-wider transition-all shadow-md flex items-center justify-center gap-2 shrink-0 ${
-                    chatInput.trim()
-                      ? 'bg-blue-900 hover:bg-blue-800 text-yellow-400 active:scale-95'
-                      : 'bg-slate-200 text-slate-400 cursor-not-allowed'
-                  }`}
-                >
-                  <span>Send</span>
-                  <span>➔</span>
-                </button>
+                  <button
+                    type="submit"
+                    disabled={!chatInput.trim()}
+                    className={`w-full sm:w-auto min-h-[44px] px-6 py-3 rounded-2xl font-black text-xs uppercase tracking-wider transition-all shadow-md flex items-center justify-center gap-2 shrink-0 ${
+                      chatInput.trim()
+                        ? 'bg-blue-900 hover:bg-blue-800 text-yellow-400 active:scale-95'
+                        : 'bg-slate-200 text-slate-400 cursor-not-allowed'
+                    }`}
+                  >
+                    <span>Send</span>
+                    <span>➔</span>
+                  </button>
+                </div>
+                <p className="text-[11px] text-slate-400 font-medium px-1">
+                  Press <span className="font-bold text-slate-500">Enter</span> for a new line • Click <span className="font-bold text-slate-500">Send</span> or press <span className="font-bold text-slate-500">Ctrl+Enter</span> to send
+                </p>
               </form>
             ) : (
               <div className="bg-amber-50/90 border-2 border-amber-300 rounded-3xl p-5 shadow-sm text-center space-y-1.5 animate-in fade-in">

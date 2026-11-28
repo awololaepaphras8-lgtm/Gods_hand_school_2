@@ -2,7 +2,7 @@
 import React, { useState, useEffect } from 'react';
 import { FeeStructure, StudentApplication, Announcement, TeacherAccount, TeacherAssignmentRole, StudentResult, Course, GradeLevel, AttendanceRecord, StudentAccount, FeePayment, StaffPagePermission, ALL_STAFF_PAGES, AppState, ParentAccount, ResultPublishRequest, TimedStaffDelegation, AdminSectionKey, UserPagesAccessState, Assignment, ExamTimetable } from '../types';
 import { AdminAssignmentsManager } from './AdminAssignmentsManager';
-import { GRADE_GROUPS, GRADE_ORDER, STANDARD_SUBJECTS } from '../constants';
+import { GRADE_GROUPS, GRADE_ORDER, STANDARD_SUBJECTS, SSS_BASE_CLASSES, SSS_STREAMS, SssStream } from '../constants';
 import { PaymentReviewDashboard } from './PaymentReviewDashboard';
 import { AdminStaffDelegationManager } from './AdminStaffDelegationManager';
 import { UserPageAccessManager } from './UserPageAccessManager';
@@ -193,7 +193,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   // Admin Provisioning State
   const [showAdminAddStudentModal, setShowAdminAddStudentModal] = useState(false);
   const [adminPupilName, setAdminPupilName] = useState('');
+  const [adminPupilBaseClass, setAdminPupilBaseClass] = useState<string>('Primary 1');
+  const [adminPupilSssStream, setAdminPupilSssStream] = useState<SssStream | ''>('');
   const [adminPupilGrade, setAdminPupilGrade] = useState<GradeLevel>('Primary 1');
+  const [adminStudentFormError, setAdminStudentFormError] = useState('');
   const [adminPupilGender, setAdminPupilGender] = useState<'Male' | 'Female' | 'Other'>('Male');
   const [adminPupilAdmissionYear, setAdminPupilAdmissionYear] = useState<number>(new Date().getFullYear());
   const [adminPupilParentEmail, setAdminPupilParentEmail] = useState('');
@@ -203,6 +206,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [adminPupilCreateParent, setAdminPupilCreateParent] = useState(false);
   const [adminPupilParentName, setAdminPupilParentName] = useState('');
   const [adminPupilParentRel, setAdminPupilParentRel] = useState<'Father' | 'Mother' | 'Guardian' | 'Other'>('Mother');
+
+  const isAdminSssSelected = (SSS_BASE_CLASSES as readonly string[]).includes(adminPupilBaseClass);
 
   const [showAdminAddParentModal, setShowAdminAddParentModal] = useState(false);
   const [adminParentName, setAdminParentName] = useState('');
@@ -214,13 +219,22 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
   const handleAdminCreateStudent = (e: React.FormEvent) => {
     e.preventDefault();
+    setAdminStudentFormError('');
     if (!adminPupilName.trim()) {
-      alert("Please enter pupil name.");
+      setAdminStudentFormError('Please enter the student / pupil full name.');
       return;
     }
+    if (isAdminSssSelected && !adminPupilSssStream) {
+      setAdminStudentFormError(`Please select whether this ${adminPupilBaseClass} student is in Science, Art, or Commercial.`);
+      return;
+    }
+    const resolvedGrade: GradeLevel = isAdminSssSelected
+      ? (`${adminPupilBaseClass} (${adminPupilSssStream})` as GradeLevel)
+      : (adminPupilBaseClass as GradeLevel);
+
     const cleanName = adminPupilName.trim();
     const initials = cleanName.toLowerCase().replace(/[^a-z0-9]/g, '');
-    const studentId = `GHS-${adminPupilGrade.replace(/[^a-zA-Z0-9]/g, '').toUpperCase()}-${Math.floor(1000 + Math.random() * 9000)}`;
+    const studentId = `GHS-${resolvedGrade.replace(/[^a-zA-Z0-9]/g, '').toUpperCase()}-${Math.floor(1000 + Math.random() * 9000)}`;
     const studentEmail = `${initials}.${Math.floor(100 + Math.random() * 900)}@godshand.edu.ng`;
     // Explicit alphanumeric password entered by admin or securely generated if blank
     const studentPassword = adminPupilPassword.trim() || generateSecureTempPassword();
@@ -245,7 +259,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     const newStudent: StudentAccount = {
       id: studentId,
       name: cleanName,
-      grade: adminPupilGrade,
+      grade: resolvedGrade,
       email: studentEmail,
       password: studentPassword,
       entryAllowed: true,
@@ -259,13 +273,15 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     };
 
     onAddStudent?.(newStudent);
-    alert(`✓ Pupil Account Successfully Provisioned by Admin!\n\nName: ${cleanName}\nClass: ${adminPupilGrade}\nStudent ID: ${studentId}\nLogin Password: ${studentPassword}\n\nSynchronized to database in real-time.`);
+    alert(`✓ Pupil Account Successfully Provisioned by Admin!\n\nName: ${cleanName}\nClass: ${resolvedGrade}\nStudent ID: ${studentId}\nLogin Password: ${studentPassword}\n\nSynchronized to database in real-time.`);
     setAdminPupilName('');
     setAdminPupilParentEmail('');
     setAdminPupilParentPhone('');
     setAdminPupilParentName('');
     setAdminPupilPassword('');
     setAdminPupilCreateParent(false);
+    setAdminPupilSssStream('');
+    setAdminStudentFormError('');
     setShowAdminAddStudentModal(false);
   };
 
@@ -434,11 +450,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       'JSS 2': 52000,
       'JSS 3': 52000,
       'SS 1 (Science)': 60000,
-      'SS 1 (Commerce & Arts)': 57000,
+      'SS 1 (Art)': 57000,
+      'SS 1 (Commercial)': 57000,
       'SS 2 (Science)': 65000,
-      'SS 2 (Commerce & Arts)': 60000,
+      'SS 2 (Art)': 60000,
+      'SS 2 (Commercial)': 60000,
       'SS 3 (Science)': 67000,
-      'SS 3 (Commerce & Arts)': 62000,
+      'SS 3 (Art)': 62000,
+      'SS 3 (Commercial)': 62000,
     };
     setLocalFees(prev => ({
       ...prev,
@@ -2920,6 +2939,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   </div>
 
                   <form onSubmit={handleAdminCreateStudent} className="p-4 sm:p-6 space-y-4 overflow-y-auto flex-1">
+                    {adminStudentFormError && (
+                      <div className="p-3 bg-rose-50 border-2 border-rose-300 rounded-xl text-rose-800 text-xs font-bold flex items-center gap-2">
+                        <span>⚠️</span>
+                        <span>{adminStudentFormError}</span>
+                      </div>
+                    )}
+
                     <div className="space-y-1">
                       <label className="text-[11px] font-black text-slate-500 uppercase tracking-wider block">
                         Pupil Full Name *
@@ -2928,7 +2954,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                         type="text"
                         required
                         value={adminPupilName}
-                        onChange={(e) => setAdminPupilName(e.target.value)}
+                        onChange={(e) => { setAdminPupilName(e.target.value); setAdminStudentFormError(''); }}
                         placeholder="e.g. Samuel Olawale"
                         className="w-full min-h-[44px] px-4 py-2.5 bg-slate-50 border-2 border-slate-200 rounded-xl font-bold text-sm text-blue-950 outline-none focus:bg-white focus:border-blue-900"
                       />
@@ -2940,13 +2966,28 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                           Assigned Class / Grade *
                         </label>
                         <select
-                          value={adminPupilGrade}
-                          onChange={(e) => setAdminPupilGrade(e.target.value as GradeLevel)}
+                          value={adminPupilBaseClass}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setAdminPupilBaseClass(val);
+                            setAdminStudentFormError('');
+                            if ((SSS_BASE_CLASSES as readonly string[]).includes(val)) {
+                              setAdminPupilSssStream('');
+                            } else {
+                              setAdminPupilSssStream('');
+                              setAdminPupilGrade(val as GradeLevel);
+                            }
+                          }}
                           className="w-full min-h-[44px] px-3 py-2.5 bg-slate-50 border-2 border-slate-200 rounded-xl font-bold text-xs text-blue-950 outline-none focus:bg-white focus:border-blue-900"
                         >
-                          {GRADE_GROUPS.flatMap(g => g.levels).map(lvl => (
+                          {GRADE_GROUPS.filter(g => g.name !== 'Senior Secondary').flatMap(g => g.levels).map(lvl => (
                             <option key={lvl} value={lvl}>{lvl}</option>
                           ))}
+                          <optgroup label="Senior Secondary (Select to choose Science / Art / Commercial)">
+                            <option value="SS 1">SS 1 (Senior Secondary 1)</option>
+                            <option value="SS 2">SS 2 (Senior Secondary 2)</option>
+                            <option value="SS 3">SS 3 (Senior Secondary 3)</option>
+                          </optgroup>
                         </select>
                       </div>
 
@@ -2965,6 +3006,52 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                         </select>
                       </div>
                     </div>
+
+                    {isAdminSssSelected && (
+                      <div className="p-4 bg-purple-50 border-2 border-purple-300 rounded-2xl space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <label className="text-xs font-black text-purple-950 uppercase tracking-wider">
+                            Which {adminPupilBaseClass} Department is this student in? *
+                          </label>
+                          <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-md bg-purple-200 text-purple-900">
+                            Required for SSS
+                          </span>
+                        </div>
+                        <p className="text-[11px] font-medium text-purple-800">
+                          Please choose whether this Senior Secondary student belongs to <strong>Science</strong>, <strong>Art</strong>, or <strong>Commercial</strong>:
+                        </p>
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                          {SSS_STREAMS.map(stream => {
+                            const selected = adminPupilSssStream === stream;
+                            const icon = stream === 'Science' ? '🔬' : stream === 'Art' ? '🎨' : '💼';
+                            return (
+                              <button
+                                key={stream}
+                                type="button"
+                                onClick={() => {
+                                  setAdminPupilSssStream(stream);
+                                  setAdminPupilGrade(`${adminPupilBaseClass} (${stream})` as GradeLevel);
+                                  setAdminStudentFormError('');
+                                }}
+                                className={`min-h-[44px] px-3 py-2.5 rounded-xl border-2 font-black text-xs uppercase tracking-wider flex items-center justify-center gap-1.5 transition-all ${
+                                  selected
+                                    ? 'bg-blue-900 text-yellow-400 border-blue-950 shadow-md scale-[1.01]'
+                                    : 'bg-white text-blue-950 border-purple-200 hover:border-blue-500 hover:bg-blue-50'
+                                }`}
+                              >
+                                <span>{icon}</span>
+                                <span>{stream}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                        {adminPupilSssStream && (
+                          <p className="text-[11px] font-black text-emerald-800">
+                            ✓ Selected Class: {adminPupilBaseClass} ({adminPupilSssStream})
+                          </p>
+                        )}
+                      </div>
+                    )}
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div className="space-y-1">
@@ -3132,9 +3219,25 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                           <p className="font-black text-blue-900 text-base break-words whitespace-normal">{student.name}</p>
                           <p className="text-[11px] text-slate-400 font-bold break-all">ID: {student.id} • {student.email}</p>
                         </div>
-                        <span className="px-3 py-1 bg-blue-100 text-blue-700 rounded-lg text-[10px] font-black uppercase shrink-0">
-                          {student.grade}
-                        </span>
+                        {onUpdateStudent ? (
+                          <select
+                            aria-label={`Class for ${student.name}`}
+                            value={student.grade}
+                            onChange={(e) => onUpdateStudent(student.id, { grade: e.target.value as GradeLevel })}
+                            className="px-2.5 py-1.5 bg-blue-50 border border-blue-200 text-blue-900 rounded-lg text-[10px] font-black uppercase shrink-0 outline-none focus:border-blue-700"
+                          >
+                            {!GRADE_ORDER.includes(student.grade as GradeLevel) && (
+                              <option value={student.grade}>{student.grade}</option>
+                            )}
+                            {GRADE_GROUPS.flatMap(g => g.levels).map(lvl => (
+                              <option key={lvl} value={lvl}>{lvl}</option>
+                            ))}
+                          </select>
+                        ) : (
+                          <span className="px-3 py-1 bg-blue-100 text-blue-700 rounded-lg text-[10px] font-black uppercase shrink-0">
+                            {student.grade}
+                          </span>
+                        )}
                       </div>
 
                       <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-2">
@@ -3286,7 +3389,23 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                             <p className="text-[10px] text-slate-400 font-bold break-all">ID: {student.id} • {student.email}</p>
                           </td>
                           <td className="px-5 py-5">
-                            <span className="px-3 py-1 bg-blue-100 text-blue-700 rounded-lg text-[10px] font-black uppercase">{student.grade}</span>
+                            {onUpdateStudent ? (
+                              <select
+                                aria-label={`Class for ${student.name}`}
+                                value={student.grade}
+                                onChange={(e) => onUpdateStudent(student.id, { grade: e.target.value as GradeLevel })}
+                                className="min-h-[38px] px-2.5 py-1 bg-blue-50 border border-blue-200 text-blue-900 rounded-lg text-[10px] font-black uppercase outline-none focus:border-blue-700"
+                              >
+                                {!GRADE_ORDER.includes(student.grade as GradeLevel) && (
+                                  <option value={student.grade}>{student.grade}</option>
+                                )}
+                                {GRADE_GROUPS.flatMap(g => g.levels).map(lvl => (
+                                  <option key={lvl} value={lvl}>{lvl}</option>
+                                ))}
+                              </select>
+                            ) : (
+                              <span className="px-3 py-1 bg-blue-100 text-blue-700 rounded-lg text-[10px] font-black uppercase">{student.grade}</span>
+                            )}
                           </td>
                           <td className="px-6 py-5">
                             {isPaid ? (

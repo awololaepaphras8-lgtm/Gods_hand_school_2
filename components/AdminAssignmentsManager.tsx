@@ -20,11 +20,14 @@ const ELIGIBLE_ASSIGNMENT_GRADES: GradeLevel[] = [
   'SSS 2',
   'SSS 3',
   'SS 1 (Science)',
-  'SS 1 (Commerce & Arts)',
+  'SS 1 (Art)',
+  'SS 1 (Commercial)',
   'SS 2 (Science)',
-  'SS 2 (Commerce & Arts)',
+  'SS 2 (Art)',
+  'SS 2 (Commercial)',
   'SS 3 (Science)',
-  'SS 3 (Commerce & Arts)'
+  'SS 3 (Art)',
+  'SS 3 (Commercial)'
 ];
 
 const SECONDARY_SUBJECTS = [

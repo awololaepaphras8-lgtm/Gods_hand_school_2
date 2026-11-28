@@ -17,6 +17,7 @@ interface HeaderProps {
   currentStudent?: StudentAccount | null;
   currentParent?: ParentAccount | null;
   allStudents?: StudentAccount[];
+  onOpenSearch?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({ 
@@ -31,7 +32,8 @@ export const Header: React.FC<HeaderProps> = ({
   onLogout,
   currentStudent = null,
   currentParent = null,
-  allStudents = []
+  allStudents = [],
+  onOpenSearch
 }) => {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [currentTheme, setCurrentTheme] = useState<ThemeMode>(() => getInitialTheme());
@@ -160,7 +162,7 @@ export const Header: React.FC<HeaderProps> = ({
           <div className="flex justify-between items-center min-h-[4rem] sm:min-h-[4.5rem] md:min-h-[5rem] py-2 gap-3">
             {/* School Brand Identity (Logo + Full Name + Motto — Never Truncated) */}
             <div 
-              className="flex items-center gap-2.5 sm:gap-3 cursor-pointer group shrink-0 max-w-[calc(100%-156px)] sm:max-w-none" 
+              className="flex items-center gap-2 sm:gap-3 cursor-pointer group shrink-0 max-w-[calc(100%-196px)] sm:max-w-none" 
               onClick={() => navigateTo('home')}
             >
               <div className="w-10 h-10 sm:w-12 sm:h-12 md:w-14 md:h-14 relative group-hover:scale-105 transition-all duration-300 shrink-0">
@@ -202,8 +204,20 @@ export const Header: React.FC<HeaderProps> = ({
               </div>
             </div>
 
-            {/* Clean Top Bar Actions: Only MENU and PORTAL / LOGOUT */}
-            <div className="flex items-center gap-2 shrink-0">
+            {/* Clean Top Bar Actions: SEARCH, MENU and PORTAL / LOGOUT */}
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              {onOpenSearch && (
+                <button
+                  type="button"
+                  onClick={onOpenSearch}
+                  aria-label="Search School Programs, Fees and Records"
+                  title="Search School, Fees, Subjects & Records (Ctrl+K)"
+                  className="flex items-center justify-center gap-1.5 min-h-[42px] min-w-[42px] px-2.5 sm:px-3.5 py-2 rounded-xl text-xs font-black uppercase tracking-wider text-blue-950 dark:text-yellow-300 bg-yellow-50 dark:bg-slate-800 border-2 border-yellow-400/70 dark:border-yellow-500/50 hover:bg-yellow-400 hover:text-blue-950 transition-all shrink-0"
+                >
+                  <span className="text-sm leading-none">🔍</span>
+                  <span className="hidden md:inline">Search</span>
+                </button>
+              )}
               {/* Responsive Dropdown Navigation Menu (Contains Dark, Download App, QR Passes, Live Hub, About, Teacher Desk & All Portals) */}
               <div className="static sm:relative" ref={dropdownRef}>
                 <button 
@@ -212,10 +226,10 @@ export const Header: React.FC<HeaderProps> = ({
                   aria-expanded={isMenuOpen}
                   aria-haspopup="menu"
                   aria-label="Toggle Navigation Menu"
-                  className={`flex items-center gap-1.5 min-h-[42px] px-3 sm:px-4 py-2 rounded-xl text-xs font-black uppercase tracking-wider transition-all border-2 shrink-0 ${isMenuOpen ? 'bg-blue-900 text-yellow-400 border-blue-900 shadow-md dark:bg-yellow-400 dark:text-blue-950 dark:border-yellow-400' : 'text-blue-950 dark:text-white border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-blue-900 dark:hover:border-yellow-400 hover:bg-slate-50 dark:hover:bg-slate-700'}`}
+                  className={`flex items-center gap-1.5 min-h-[42px] px-2.5 sm:px-4 py-2 rounded-xl text-xs font-black uppercase tracking-wider transition-all border-2 shrink-0 ${isMenuOpen ? 'bg-blue-900 text-yellow-400 border-blue-900 shadow-md dark:bg-yellow-400 dark:text-blue-950 dark:border-yellow-400' : 'text-blue-950 dark:text-white border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-blue-900 dark:hover:border-yellow-400 hover:bg-slate-50 dark:hover:bg-slate-700'}`}
                 >
                   <span className="text-sm sm:text-base leading-none">☰</span>
-                  <span>Menu</span>
+                  <span className="hidden xs:inline sm:inline">Menu</span>
                   <svg xmlns="http://www.w3.org/2000/svg" className={`h-3 w-3 sm:h-3.5 sm:w-3.5 transition-transform duration-200 ${isMenuOpen ? 'rotate-180' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={3}>
                     <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
                   </svg>
@@ -241,6 +255,23 @@ export const Header: React.FC<HeaderProps> = ({
                     </div>
 
                     <div className="py-1.5">
+                      {onOpenSearch && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setIsMenuOpen(false);
+                            onOpenSearch();
+                          }}
+                          className="w-full text-left px-4 py-2.5 text-xs sm:text-sm font-black flex items-center justify-between gap-2 transition-all bg-yellow-50 dark:bg-yellow-950/30 text-blue-950 dark:text-yellow-300 hover:bg-yellow-100 dark:hover:bg-yellow-950/50 border-b border-yellow-200/80 dark:border-yellow-900/40"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <span className="text-base shrink-0">🔍</span>
+                            <span className="break-words">Search Fees, Classes & Records</span>
+                          </div>
+                          <span className="text-[10px] bg-blue-900 text-yellow-400 px-2 py-0.5 rounded font-black uppercase shrink-0">Ctrl+K</span>
+                        </button>
+                      )}
                       {/* Active Role Portal Shortcuts inside Menu Drawer */}
                       {role === UserRole.TEACHER && (
                         <>

@@ -63,6 +63,7 @@ import { RealtimeSqlViewerModal } from './components/RealtimeSqlViewerModal';
 import { SplashScreen } from './components/SplashScreen';
 import { StudentIDCardModal } from './components/StudentIDCardModal';
 import { OfflineModeBanner } from './components/OfflineModeBanner';
+import { LocalSmartSearchModal } from './components/LocalSmartSearchModal';
 import { verifyAdminSecurityKey, setAdminSecurityKeyHash } from './utils/adminSecurity';
 import { QRCodeSVG } from 'qrcode.react';
 import { generateStudentId } from './utils/studentIdGenerator';
@@ -126,6 +127,25 @@ const App: React.FC = () => {
   const [currentUser, setCurrentUser] = useState<string | null>(() => savedSession?.currentUser || null);
   const [currentParentId, setCurrentParentId] = useState<string | null>(() => savedSession?.currentParentId || null);
   const [state, setState] = useState<AppState>(stateService.getState());
+  const [searchInitialQuery, setSearchInitialQuery] = useState<string>(() => {
+    if (typeof window === 'undefined') return '';
+    return new URLSearchParams(window.location.search).get('search') || '';
+  });
+  const [isSearchOpen, setIsSearchOpen] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return !!new URLSearchParams(window.location.search).get('search');
+  });
+
+  useEffect(() => {
+    const handleGlobalSearchKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setIsSearchOpen(prev => !prev);
+      }
+    };
+    window.addEventListener('keydown', handleGlobalSearchKey);
+    return () => window.removeEventListener('keydown', handleGlobalSearchKey);
+  }, []);
 
   const activeTeacherDelegation = (role === UserRole.TEACHER && currentUser)
     ? (state.timedStaffDelegations || []).find(
@@ -1889,6 +1909,7 @@ const App: React.FC = () => {
         currentStudent={currentStudentObj}
         currentParent={currentParentObj}
         allStudents={state.studentAccounts}
+        onOpenSearch={() => setIsSearchOpen(true)}
       />
 
       {/* Offline Service Worker Network Status & Cached Academic Records Bar */}
@@ -1960,6 +1981,7 @@ const App: React.FC = () => {
             onCheckFees={() => handleNav('feeChecker')}
             onParentPortal={() => handleNav(role === UserRole.PARENT ? 'parentPortal' : 'parentAuth')}
             onOpenDownloadModal={() => setIsDownloadModalOpen(true)}
+            onOpenSearch={() => setIsSearchOpen(true)}
             isAppInstalled={isAppInstalled}
           />
         )}
@@ -3276,6 +3298,22 @@ const App: React.FC = () => {
           onClose={() => setShowSqlModal(false)}
         />
       )}
+
+      {/* Local Offline Smart Search & Multi-Filter Modal */}
+      <LocalSmartSearchModal
+        isOpen={isSearchOpen}
+        onClose={() => {
+          setIsSearchOpen(false);
+          setSearchInitialQuery('');
+        }}
+        initialQuery={searchInitialQuery}
+        state={state}
+        role={role}
+        currentStudent={currentStudentObj}
+        currentParent={currentParentObj}
+        currentTeacher={currentTeacherObj}
+        onNavigate={(targetView) => handleNav(targetView)}
+      />
 
       {/* Welcome Splash Screen */}
       {showSplashScreen && (

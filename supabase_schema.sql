@@ -176,6 +176,7 @@ CREATE TABLE IF NOT EXISTS public.teacher_accounts (
   email TEXT,
   phone TEXT,
   assignment_role TEXT DEFAULT 'class_teacher' CHECK (assignment_role IN ('class_teacher', 'subject_teacher', 'both')),
+  class_teacher_grade TEXT,
   assigned_grades TEXT[] DEFAULT '{}' NOT NULL,
   assigned_subjects TEXT[] DEFAULT '{}' NOT NULL,
   assigned_courses TEXT[] DEFAULT '{}' NOT NULL,
@@ -191,7 +192,8 @@ CREATE TABLE IF NOT EXISTS public.courses (
   name TEXT NOT NULL,
   grade TEXT NOT NULL,
   description TEXT,
-  created_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL
+  created_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL,
+  updated_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL
 );
 
 -- 11. School Bulletins & Announcements (matches Announcement)
@@ -513,13 +515,14 @@ ALTER TABLE public.student_results ADD COLUMN IF NOT EXISTS position TEXT;
 ALTER TABLE public.student_results ADD COLUMN IF NOT EXISTS published BOOLEAN DEFAULT TRUE NOT NULL;
 ALTER TABLE public.student_results ADD COLUMN IF NOT EXISTS academic_year TEXT DEFAULT '2024/2025';
 
--- Add new columns to public.teacher_accounts if not present
+-- Add new columns to public.teacher_accounts & public.courses if not present
 ALTER TABLE public.teacher_accounts ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now());
 ALTER TABLE public.teacher_accounts ADD COLUMN IF NOT EXISTS full_name TEXT;
 ALTER TABLE public.teacher_accounts ADD COLUMN IF NOT EXISTS email TEXT;
 ALTER TABLE public.teacher_accounts ADD COLUMN IF NOT EXISTS phone TEXT;
 ALTER TABLE public.teacher_accounts ADD COLUMN IF NOT EXISTS class_teacher_grade TEXT;
 ALTER TABLE public.teacher_accounts ADD COLUMN IF NOT EXISTS allowed_pages TEXT[] DEFAULT '{"overview", "parentMessages", "attendanceScanning", "attendance", "students", "timetable", "termStats", "grading", "courses"}' NOT NULL;
+ALTER TABLE public.courses ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now());
 
 -- 26. Result Checker Term Fees Table (Dynamic fee per term and session)
 CREATE TABLE IF NOT EXISTS public.result_checker_fees (
@@ -594,6 +597,22 @@ CREATE INDEX IF NOT EXISTS idx_delegations_expires ON public.timed_staff_delegat
 CREATE INDEX IF NOT EXISTS idx_call_recordings_room ON public.call_recordings(room_code);
 CREATE INDEX IF NOT EXISTS idx_call_recordings_role ON public.call_recordings(camera_role);
 CREATE INDEX IF NOT EXISTS idx_call_recordings_created ON public.call_recordings(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_teacher_assignment_role ON public.teacher_accounts(assignment_role);
+CREATE INDEX IF NOT EXISTS idx_teacher_class_teacher_grade ON public.teacher_accounts(class_teacher_grade);
+CREATE INDEX IF NOT EXISTS idx_teacher_assigned_grades ON public.teacher_accounts USING GIN(assigned_grades);
+CREATE INDEX IF NOT EXISTS idx_teacher_assigned_subjects ON public.teacher_accounts USING GIN(assigned_subjects);
+CREATE INDEX IF NOT EXISTS idx_courses_grade ON public.courses(grade);
+CREATE INDEX IF NOT EXISTS idx_courses_name ON public.courses(name);
+
+-- Deduplicate any existing duplicate courses per class before unique index
+DELETE FROM public.courses a
+USING public.courses b
+WHERE a.ctid < b.ctid
+  AND lower(trim(regexp_replace(a.name, '\s+', ' ', 'g'))) = lower(trim(regexp_replace(b.name, '\s+', ' ', 'g')))
+  AND lower(trim(regexp_replace(a.grade, '\s+', ' ', 'g'))) = lower(trim(regexp_replace(b.grade, '\s+', ' ', 'g')));
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_courses_name_grade
+  ON public.courses (lower(trim(name)), lower(trim(grade)));
 
 -- ==============================================================================
 -- PHASE 5: STORED PROCEDURES & AUTH FUNCTIONS
@@ -862,7 +881,7 @@ BEGIN
     v_aliases := v_aliases || ARRAY['jss ' || v_num, 'jss' || v_num, 'jss 1–3', 'jss 1-3'];
   END IF;
 
-  -- SS / SSS with or without stream
+  -- SS / SSS with standalone stream (Science, Art, Commercial)
   IF v_clean ~ '^sss?\s*[0-9]+\s*\(.+\)$' THEN
     v_num := regexp_replace(v_clean, '^sss?\s*([0-9]+)\s*\((.+)\)$', '\1');
     v_stream := trim(regexp_replace(regexp_replace(v_clean, '^sss?\s*([0-9]+)\s*\((.+)\)$', '\2'), '\s*&\s*', ' and ', 'g'));
@@ -876,13 +895,18 @@ BEGIN
       'ss 1–3',
       'ss 1-3'
     ];
+    IF v_stream IN ('art', 'arts') THEN
+      v_aliases := v_aliases || ARRAY['ss ' || v_num || ' (art)', 'ss ' || v_num || ' (arts)'];
+    ELSIF v_stream IN ('commercial', 'commerce') THEN
+      v_aliases := v_aliases || ARRAY['ss ' || v_num || ' (commercial)', 'ss ' || v_num || ' (commerce)'];
+    END IF;
   ELSIF v_clean ~ '^sss?\s*[0-9]+$' THEN
     v_num := regexp_replace(v_clean, '^sss?\s*([0-9]+)$', '\1');
     v_aliases := v_aliases || ARRAY[
       'ss ' || v_num, 'ss' || v_num, 'sss ' || v_num, 'sss' || v_num,
       'ss ' || v_num || ' (science)',
-      'ss ' || v_num || ' (commerce and arts)',
-      'ss ' || v_num || ' (commerce & arts)',
+      'ss ' || v_num || ' (art)',
+      'ss ' || v_num || ' (commercial)',
       'ss 1–3', 'ss 1-3'
     ];
   END IF;
@@ -1076,6 +1100,115 @@ BEGIN
   ORDER BY g.grade_name, s.subject;
 END;
 $$ LANGUAGE plpgsql STABLE SECURITY DEFINER;
+
+-- RPC: Atomic staff assignment (Class Teacher grade, classes, subjects, courses, permissions)
+CREATE OR REPLACE FUNCTION public.assign_teacher_role_and_curriculum(
+  p_teacher_id TEXT,
+  p_assignment_role TEXT,
+  p_assigned_classes TEXT[] DEFAULT '{}',
+  p_assigned_subjects TEXT[] DEFAULT '{}',
+  p_class_teacher_grade TEXT DEFAULT NULL,
+  p_assigned_courses TEXT[] DEFAULT NULL,
+  p_can_create_students BOOLEAN DEFAULT NULL
+)
+RETURNS JSONB AS $$
+DECLARE
+  v_updated RECORD;
+BEGIN
+  IF p_assignment_role NOT IN ('class_teacher', 'subject_teacher', 'both') THEN
+    RETURN jsonb_build_object(
+      'success', false,
+      'error', 'Invalid assignment role. Must be: class_teacher, subject_teacher, or both.'
+    );
+  END IF;
+
+  UPDATE public.teacher_accounts
+  SET
+    assignment_role = p_assignment_role,
+    class_teacher_grade = NULLIF(trim(COALESCE(p_class_teacher_grade, '')), ''),
+    assigned_grades = COALESCE(p_assigned_classes, '{}'),
+    assigned_subjects = COALESCE(p_assigned_subjects, '{}'),
+    assigned_courses = COALESCE(p_assigned_courses, assigned_courses),
+    can_create_students = COALESCE(p_can_create_students, can_create_students),
+    updated_at = timezone('utc'::text, now())
+  WHERE id = p_teacher_id OR lower(username) = lower(p_teacher_id)
+  RETURNING * INTO v_updated;
+
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object(
+      'success', false,
+      'error', 'Teacher account not found with ID/Username: ' || p_teacher_id
+    );
+  END IF;
+
+  INSERT INTO public.admin_realtime_events (
+    action, details, performed_by, payload, timestamp
+  ) VALUES (
+    'TEACHER_ASSIGNMENT_UPDATED',
+    'Assigned ' || v_updated.username || ' as ' || REPLACE(p_assignment_role, '_', ' ') ||
+    CASE WHEN v_updated.class_teacher_grade IS NOT NULL THEN ' [Class Teacher: ' || v_updated.class_teacher_grade || ']' ELSE '' END,
+    'School Administrator',
+    jsonb_build_object(
+      'teacher_id', v_updated.id,
+      'username', v_updated.username,
+      'assignment_role', v_updated.assignment_role,
+      'class_teacher_grade', v_updated.class_teacher_grade,
+      'assigned_classes', v_updated.assigned_grades,
+      'assigned_subjects', v_updated.assigned_subjects
+    ),
+    timezone('utc'::text, now())
+  );
+
+  RETURN jsonb_build_object(
+    'success', true,
+    'message', 'Teacher assignment updated successfully',
+    'teacher_id', v_updated.id,
+    'username', v_updated.username,
+    'assignment_role', v_updated.assignment_role,
+    'class_teacher_grade', v_updated.class_teacher_grade,
+    'assigned_grades', v_updated.assigned_grades,
+    'assigned_subjects', v_updated.assigned_subjects,
+    'can_create_students', v_updated.can_create_students
+  );
+END;
+$$ LANGUAGE plpgsql SECURITY DEFINER;
+
+-- RPC: Duplicate course syllabus/objective cleanly to selected target classes
+CREATE OR REPLACE FUNCTION public.duplicate_course_to_grades(
+  p_source_course_id TEXT,
+  p_target_grades TEXT[]
+)
+RETURNS JSONB AS $$
+DECLARE
+  v_src RECORD;
+  v_grade TEXT;
+  v_inserted INT := 0;
+BEGIN
+  SELECT * INTO v_src FROM public.courses WHERE id = p_source_course_id LIMIT 1;
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('success', false, 'error', 'Source course not found.');
+  END IF;
+
+  FOREACH v_grade IN ARRAY COALESCE(p_target_grades, '{}') LOOP
+    IF trim(COALESCE(v_grade, '')) <> '' THEN
+      INSERT INTO public.courses (id, name, grade, description, updated_at)
+      VALUES (
+        'crs-' || md5(lower(trim(v_src.name)) || '::' || lower(trim(v_grade))),
+        trim(v_src.name),
+        trim(v_grade),
+        v_src.description,
+        timezone('utc'::text, now())
+      )
+      ON CONFLICT ((lower(trim(name))), (lower(trim(grade)))) DO UPDATE SET
+        description = COALESCE(EXCLUDED.description, public.courses.description),
+        updated_at = timezone('utc'::text, now());
+      v_inserted := v_inserted + 1;
+    END IF;
+  END LOOP;
+
+  RETURN jsonb_build_object('success', true, 'synced_count', v_inserted);
+END;
+$$ LANGUAGE plpgsql SECURITY DEFINER;
 
 -- ==============================================================================
 -- PHASE 6: ROW LEVEL SECURITY & POLICIES
@@ -1591,12 +1724,15 @@ VALUES
   ('SSS 1', 55000, 'First Term'),
   ('SSS 2', 55000, 'First Term'),
   ('SSS 3', 65000, 'First Term'),
-  ('SS 1 (Science)', 55000, 'First Term'),
-  ('SS 1 (Commerce & Arts)', 55000, 'First Term'),
-  ('SS 2 (Science)', 55000, 'First Term'),
-  ('SS 2 (Commerce & Arts)', 55000, 'First Term'),
-  ('SS 3 (Science)', 65000, 'First Term'),
-  ('SS 3 (Commerce & Arts)', 65000, 'First Term')
+  ('SS 1 (Science)', 60000, 'First Term'),
+  ('SS 1 (Art)', 57000, 'First Term'),
+  ('SS 1 (Commercial)', 57000, 'First Term'),
+  ('SS 2 (Science)', 65000, 'First Term'),
+  ('SS 2 (Art)', 60000, 'First Term'),
+  ('SS 2 (Commercial)', 60000, 'First Term'),
+  ('SS 3 (Science)', 67000, 'First Term'),
+  ('SS 3 (Art)', 62000, 'First Term'),
+  ('SS 3 (Commercial)', 62000, 'First Term')
 ON CONFLICT (grade) DO UPDATE 
 SET amount = EXCLUDED.amount, term = EXCLUDED.term;
 
@@ -1618,7 +1754,7 @@ VALUES
   ('STU-1', 'Samuel Adebayo', 'Primary 4', 'samuel@Godshand.sch.ng', 'student123', TRUE, 'First Term', 2022),
   ('STU-2', 'Grace Adebayo', 'JSS 2', 'grace@Godshand.sch.ng', 'student123', TRUE, 'First Term', 2021),
   ('STU-3', 'Boluwatife Adeleke', 'Primary 1', 'bolu.adeleke@Godshand.sch.ng', 'student123', TRUE, 'First Term', 2024),
-  ('STU-4', 'Zainab Danjuma', 'SSS 1', 'zainab.d@Godshand.sch.ng', 'student123', TRUE, 'First Term', 2023)
+  ('STU-4', 'Zainab Danjuma', 'SS 1 (Science)', 'zainab.d@Godshand.sch.ng', 'student123', TRUE, 'First Term', 2023)
 ON CONFLICT (id) DO NOTHING;
 
 -- 4. Initial Registered Parent Account

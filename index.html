@@ -52,23 +52,37 @@
           "@id": "https://www.godshandmodelschool.com/#website",
           "url": "https://www.godshandmodelschool.com/",
           "name": "God's Hand International Model School",
+          "description": "Official website and digital academic portal for God's Hand International Model School in Wire & Cable, Apata, Ibadan.",
           "publisher": {
             "@id": "https://www.godshandmodelschool.com/#school"
           },
-          "inLanguage": "en-NG"
+          "inLanguage": "en-NG",
+          "potentialAction": {
+            "@type": "SearchAction",
+            "target": {
+              "@type": "EntryPoint",
+              "urlTemplate": "https://www.godshandmodelschool.com/?search={search_term_string}"
+            },
+            "query-input": "required name=search_term_string"
+          }
         },
         {
           "@type": "School",
           "@id": "https://www.godshandmodelschool.com/#school",
+          "additionalType": "https://schema.org/EducationalOrganization",
           "url": "https://www.godshandmodelschool.com/",
           "name": "God's Hand International Model School",
           "alternateName": [
             "God's Hand Model School Ibadan",
-            "God's Hand International School Apata"
+            "God's Hand International School Apata",
+            "GHIMS Ibadan"
           ],
           "slogan": "Have Faith In God - Building Lives Upon The Solid Rock",
-          "description": "Private Crèche, Nursery, Basic Primary, Junior Secondary, and Senior Secondary school located at Oluwatedo Ire-Akari, Wire and Cable Axis, Apata, Ibadan, Oyo State, with published termly tuition fees ranging from ₦22,000 to ₦67,000.",
-          "logo": "https://www.godshandmodelschool.com/logo.png",
+          "description": "Private Crèche, Pre-Nursery, Nursery, Basic Primary, Junior Secondary, and Senior Secondary (Science, Art, and Commercial) school located at Oluwatedo Ire-Akari, Wire and Cable Axis, Apata, Ibadan, Oyo State, Nigeria, with published termly tuition fees from ₦22,000 to ₦67,000.",
+          "logo": {
+            "@type": "ImageObject",
+            "url": "https://www.godshandmodelschool.com/logo.png"
+          },
           "image": [
             "https://www.godshandmodelschool.com/school_campus.jpg",
             "https://www.godshandmodelschool.com/school_premises.jpg"
@@ -81,17 +95,37 @@
             "postalCode": "200261",
             "addressCountry": "NG"
           },
+          "location": {
+            "@type": "Place",
+            "name": "God's Hand International Model School Campus, Wire and Cable, Apata",
+            "address": {
+              "@type": "PostalAddress",
+              "streetAddress": "Oluwatedo Ire-Akari, Orisunmibare Area, Owode, Wire and Cable Axis, Apata",
+              "addressLocality": "Ibadan",
+              "addressRegion": "Oyo State",
+              "postalCode": "200261",
+              "addressCountry": "NG"
+            },
+            "geo": {
+              "@type": "GeoCoordinates",
+              "latitude": 7.3775,
+              "longitude": 3.8500
+            },
+            "hasMap": "https://maps.google.com/?q=7.3775,3.8500"
+          },
           "geo": {
             "@type": "GeoCoordinates",
             "latitude": 7.3775,
             "longitude": 3.8500
           },
+          "hasMap": "https://maps.google.com/?q=7.3775,3.8500",
           "areaServed": [
-            "Wire and Cable, Ibadan",
-            "Apata, Ibadan",
-            "Omi-Adio, Ibadan",
-            "Kuola, Ibadan",
-            "Ibadan, Oyo State"
+            { "@type": "Place", "name": "Wire and Cable, Apata, Ibadan" },
+            { "@type": "Place", "name": "Apata, Ibadan" },
+            { "@type": "Place", "name": "Owode, Ibadan" },
+            { "@type": "Place", "name": "Omi-Adio, Ibadan" },
+            { "@type": "Place", "name": "Kuola, Ibadan" },
+            { "@type": "City", "name": "Ibadan, Oyo State, Nigeria" }
           ],
           "openingHoursSpecification": [
             {
@@ -109,16 +143,251 @@
           ],
           "telephone": "+2348056507252",
           "email": "Godshandschool70@gmail.com",
+          "contactPoint": [
+            {
+              "@type": "ContactPoint",
+              "telephone": "+2348056507252",
+              "contactType": "admissions and general inquiries",
+              "email": "Godshandschool70@gmail.com",
+              "areaServed": "NG",
+              "availableLanguage": ["en", "yo"]
+            },
+            {
+              "@type": "ContactPoint",
+              "telephone": "+2347085596586",
+              "contactType": "parent support and WhatsApp desk",
+              "areaServed": "NG",
+              "availableLanguage": ["en", "yo"]
+            }
+          ],
           "priceRange": "₦22,000 - ₦67,000 per term",
+          "currenciesAccepted": "NGN",
+          "paymentAccepted": "Bank Transfer, Direct Bank Deposit, Termly Installment Plans",
+          "amenityFeature": [
+            {
+              "@type": "LocationFeatureSpecification",
+              "name": "Science Laboratories (Physics, Chemistry, Biology)",
+              "value": true
+            },
+            {
+              "@type": "LocationFeatureSpecification",
+              "name": "Computer Studies & ICT Laboratory",
+              "value": true
+            },
+            {
+              "@type": "LocationFeatureSpecification",
+              "name": "QR Gate Attendance & Digital Student ID Cards",
+              "value": true
+            },
+            {
+              "@type": "LocationFeatureSpecification",
+              "name": "Online Parent Portal, Fee Checker & Result Checker",
+              "value": true
+            }
+          ],
+          "knowsAbout": [
+            "Early Childhood & Nursery Education in Apata Ibadan",
+            "Basic / Primary Education (Basic 1 to Basic 5)",
+            "Junior Secondary Education (JSS 1 to JSS 3)",
+            "Senior Secondary Science, Art, and Commercial Departments (SS 1 to SS 3)"
+          ],
           "hasOfferCatalog": {
             "@type": "OfferCatalog",
-            "name": "Academic Programs",
+            "name": "Academic Programs & Published Termly Tuition Schedule",
             "itemListElement": [
-              { "@type": "Course", "name": "Crèche & Pre-Nursery (Early Childhood Care)" },
-              { "@type": "Course", "name": "Nursery 1 & Nursery 2" },
-              { "@type": "Course", "name": "Basic / Primary Education (Basic 1 to 5)" },
-              { "@type": "Course", "name": "Junior Secondary Education (JSS 1 to 3)" },
-              { "@type": "Course", "name": "Senior Secondary Education (SS 1 to 3 Science, Commerce & Arts)" }
+              {
+                "@type": "Offer",
+                "name": "Crèche (Early Childhood Care)",
+                "description": "Early childhood daycare and foundational learning program.",
+                "price": "22000",
+                "priceCurrency": "NGN",
+                "url": "https://www.godshandmodelschool.com/?view=feeChecker",
+                "itemOffered": {
+                  "@type": "Course",
+                  "name": "Crèche",
+                  "description": "Foundational care, rhymes, motor skills, and early social habits."
+                }
+              },
+              {
+                "@type": "Offer",
+                "name": "Pre-Nursery 1 Tuition (Per Term)",
+                "price": "23000",
+                "priceCurrency": "NGN",
+                "url": "https://www.godshandmodelschool.com/?view=feeChecker",
+                "itemOffered": {
+                  "@type": "Course",
+                  "name": "Pre-Nursery 1",
+                  "description": "Phonics, number work, coloring, and health habits."
+                }
+              },
+              {
+                "@type": "Offer",
+                "name": "Pre-Nursery 2 Tuition (Per Term)",
+                "price": "25000",
+                "priceCurrency": "NGN",
+                "url": "https://www.godshandmodelschool.com/?view=feeChecker",
+                "itemOffered": {
+                  "@type": "Course",
+                  "name": "Pre-Nursery 2",
+                  "description": "Pre-reading phonics, counting, writing skills, and story time."
+                }
+              },
+              {
+                "@type": "Offer",
+                "name": "Nursery 1 Tuition (Per Term)",
+                "price": "26000",
+                "priceCurrency": "NGN",
+                "url": "https://www.godshandmodelschool.com/?view=feeChecker",
+                "itemOffered": {
+                  "@type": "Course",
+                  "name": "Nursery 1",
+                  "description": "Early literacy, numeracy, handwriting, and discovery science."
+                }
+              },
+              {
+                "@type": "Offer",
+                "name": "Nursery 2 Tuition (Per Term)",
+                "price": "28000",
+                "priceCurrency": "NGN",
+                "url": "https://www.godshandmodelschool.com/?view=feeChecker",
+                "itemOffered": {
+                  "@type": "Course",
+                  "name": "Nursery 2",
+                  "description": "Primary readiness across phonics, arithmetic, and social habits."
+                }
+              },
+              {
+                "@type": "Offer",
+                "name": "Basic 1 Tuition (Per Term)",
+                "price": "30000",
+                "priceCurrency": "NGN",
+                "url": "https://www.godshandmodelschool.com/?view=feeChecker",
+                "itemOffered": {
+                  "@type": "Course",
+                  "name": "Basic 1 (Primary 1)",
+                  "description": "Mathematics, English Language, Basic Science & Technology, Civic Education, and ICT."
+                }
+              },
+              {
+                "@type": "Offer",
+                "name": "Basic 2 Tuition (Per Term)",
+                "price": "32000",
+                "priceCurrency": "NGN",
+                "url": "https://www.godshandmodelschool.com/?view=feeChecker",
+                "itemOffered": {
+                  "@type": "Course",
+                  "name": "Basic 2 (Primary 2)",
+                  "description": "Primary curriculum covering English, Mathematics, Basic Science, and Verbal/Quantitative Reasoning."
+                }
+              },
+              {
+                "@type": "Offer",
+                "name": "Basic 3 & Basic 4 Tuition (Per Term)",
+                "price": "34000",
+                "priceCurrency": "NGN",
+                "url": "https://www.godshandmodelschool.com/?view=feeChecker",
+                "itemOffered": {
+                  "@type": "Course",
+                  "name": "Basic 3 & Basic 4 (Primary 3–4)",
+                  "description": "Intermediate primary studies including Mathematics, English, Agricultural Science, ICT, and CCA."
+                }
+              },
+              {
+                "@type": "Offer",
+                "name": "Basic 5 Tuition (Per Term)",
+                "price": "53000",
+                "priceCurrency": "NGN",
+                "url": "https://www.godshandmodelschool.com/?view=feeChecker",
+                "itemOffered": {
+                  "@type": "Course",
+                  "name": "Basic 5 (Primary 5)",
+                  "description": "Upper primary graduation class preparing pupils for Junior Secondary entrance."
+                }
+              },
+              {
+                "@type": "Offer",
+                "name": "JSS 1 Tuition (Per Term)",
+                "price": "50000",
+                "priceCurrency": "NGN",
+                "url": "https://www.godshandmodelschool.com/?view=feeChecker",
+                "itemOffered": {
+                  "@type": "Course",
+                  "name": "Junior Secondary 1 (JSS 1)",
+                  "description": "Mathematics, English, Basic Science, Basic Technology, Business Studies, Social Studies, and ICT."
+                }
+              },
+              {
+                "@type": "Offer",
+                "name": "JSS 2 & JSS 3 Tuition (Per Term)",
+                "price": "52000",
+                "priceCurrency": "NGN",
+                "url": "https://www.godshandmodelschool.com/?view=feeChecker",
+                "itemOffered": {
+                  "@type": "Course",
+                  "name": "Junior Secondary 2 & 3 (JSS 2–3)",
+                  "description": "Junior Secondary education preparing students for BECE across Science, Humanities, and Business."
+                }
+              },
+              {
+                "@type": "Offer",
+                "name": "Senior Secondary — Science Stream (SS 1: ₦60,000, SS 2: ₦65,000, SS 3: ₦67,000 per term)",
+                "priceSpecification": {
+                  "@type": "PriceSpecification",
+                  "minPrice": 60000,
+                  "maxPrice": 67000,
+                  "priceCurrency": "NGN"
+                },
+                "url": "https://www.godshandmodelschool.com/?view=feeChecker",
+                "itemOffered": {
+                  "@type": "Course",
+                  "name": "SS 1 to SS 3 (Science)",
+                  "description": "Standalone Science track featuring Mathematics, English Language, Physics, Chemistry, Biology, Further Mathematics, Geography, Technical Drawing, and ICT."
+                }
+              },
+              {
+                "@type": "Offer",
+                "name": "Senior Secondary — Art Stream (SS 1: ₦57,000, SS 2: ₦60,000, SS 3: ₦62,000 per term)",
+                "priceSpecification": {
+                  "@type": "PriceSpecification",
+                  "minPrice": 57000,
+                  "maxPrice": 62000,
+                  "priceCurrency": "NGN"
+                },
+                "url": "https://www.godshandmodelschool.com/?view=feeChecker",
+                "itemOffered": {
+                  "@type": "Course",
+                  "name": "SS 1 to SS 3 (Art)",
+                  "description": "Standalone Art track featuring Mathematics, English Language, Literature-in-English, Government, Christian Religious Studies, Yoruba, French, and Civic Education."
+                }
+              },
+              {
+                "@type": "Offer",
+                "name": "Senior Secondary — Commercial Stream (SS 1: ₦57,000, SS 2: ₦60,000, SS 3: ₦62,000 per term)",
+                "priceSpecification": {
+                  "@type": "PriceSpecification",
+                  "minPrice": 57000,
+                  "maxPrice": 62000,
+                  "priceCurrency": "NGN"
+                },
+                "url": "https://www.godshandmodelschool.com/?view=feeChecker",
+                "itemOffered": {
+                  "@type": "Course",
+                  "name": "SS 1 to SS 3 (Commercial)",
+                  "description": "Standalone Commercial track featuring Mathematics, English Language, Commerce, Financial Accounting, Economics, Government, and Computer Studies / ICT."
+                }
+              },
+              {
+                "@type": "Offer",
+                "name": "Parent Result Checker Digital Pass (Per Term)",
+                "price": "1000",
+                "priceCurrency": "NGN",
+                "url": "https://www.godshandmodelschool.com/?view=resultChecker",
+                "itemOffered": {
+                  "@type": "Service",
+                  "name": "Parent Terminal Result Checker",
+                  "description": "Termly digital report card access for Admin-approved terminal results."
+                }
+              }
             ]
           }
         },
@@ -131,31 +400,63 @@
               "name": "Where is God's Hand International Model School located in Ibadan?",
               "acceptedAnswer": {
                 "@type": "Answer",
-                "text": "God's Hand International Model School is located at Oluwatedo Ire-Akari, Orisunmibare Area, Owode, along the Wire and Cable axis in Apata, Ibadan, Oyo State, Nigeria."
+                "text": "God's Hand International Model School is located at Oluwatedo Ire-Akari, Orisunmibare Area, Owode, along the Wire and Cable axis in Apata, Ibadan, Oyo State, Nigeria (Postal Code 200261). It is easily accessible from Abeokuta Expressway, Kuola, Omi-Adio, Bembo, and Dugbe."
               }
             },
             {
               "@type": "Question",
-              "name": "What classes are offered at God's Hand International Model School?",
+              "name": "What classes and Senior Secondary departments are offered at God's Hand International Model School?",
               "acceptedAnswer": {
                 "@type": "Answer",
-                "text": "The school runs Crèche, Pre-Nursery 1–2, Nursery 1–2, Basic (Primary) 1–5, Junior Secondary (JSS 1–3), and Senior Secondary (SS 1–3 in Science, Commerce, and Arts)."
+                "text": "The school offers Crèche, Pre-Nursery 1–2, Nursery 1–2, Basic (Primary) 1–5, Junior Secondary (JSS 1–3), and standalone Senior Secondary streams across SS 1–3 Science, SS 1–3 Art, and SS 1–3 Commercial."
               }
             },
             {
               "@type": "Question",
-              "name": "What are the published school fees at God's Hand International Model School, Ibadan?",
+              "name": "What are the published termly school fees at God's Hand International Model School, Ibadan?",
               "acceptedAnswer": {
                 "@type": "Answer",
-                "text": "Published termly tuition fees are ₦22,000 for Crèche, ₦23,000–₦25,000 for Pre-Nursery, ₦26,000–₦28,000 for Nursery, ₦30,000–₦53,000 for Basic (Primary) 1–5, ₦50,000–₦52,000 for JSS 1–3, and ₦57,000–₦67,000 for SS 1–3, with installment options available through the portal."
+                "text": "Published termly tuition fees are ₦22,000 for Crèche; ₦23,000 for Pre-Nursery 1; ₦25,000 for Pre-Nursery 2; ₦26,000 for Nursery 1; ₦28,000 for Nursery 2; ₦30,000 for Basic 1; ₦32,000 for Basic 2; ₦34,000 for Basic 3 and Basic 4; ₦53,000 for Basic 5; ₦50,000 for JSS 1; ₦52,000 for JSS 2 and JSS 3; ₦60,000–₦67,000 for SS 1–3 (Science); and ₦57,000–₦62,000 for SS 1–3 (Art) and SS 1–3 (Commercial)."
               }
             },
             {
               "@type": "Question",
-              "name": "How can parents check fees, attendance, and terminal results online?",
+              "name": "How do parents pay school fees and verify receipts on the portal?",
               "acceptedAnswer": {
                 "@type": "Answer",
-                "text": "Parents can view tuition breakdowns on the School Fees Checker, track attendance in the Parent Portal, and sign in to the Parent Result Checker to unlock Admin-approved terminal report cards for ₦1,000 per term."
+                "text": "Parents can pay tuition in full or by installments via bank transfer or direct deposit to the school's First Bank of Nigeria account (Account Name: God's Hand International Model School, Account Number: 2041982731) using the child's full name and Student ID in the transfer remarks, then upload payment proof in the portal for Bursar/Admin confirmation and official receipt download."
+              }
+            },
+            {
+              "@type": "Question",
+              "name": "How does the Parent Result Checker work and how much does it cost?",
+              "acceptedAnswer": {
+                "@type": "Answer",
+                "text": "Parents can sign in to the Parent Result Checker or Parent Portal to view terminal report cards once scores are approved and published by the School Admin. Digital Result Checker access costs ₦1,000 per term."
+              }
+            },
+            {
+              "@type": "Question",
+              "name": "What subjects are taught across Science, Art, Commercial, JSS, and Basic classes?",
+              "acceptedAnswer": {
+                "@type": "Answer",
+                "text": "All students study core subjects including Mathematics, English Language, and Civic Education. Basic 1–5 cover Basic Science & Technology, Social Studies, Quantitative/Verbal Reasoning, Agricultural Science, and ICT. JSS 1–3 include Basic Science, Basic Technology, Business Studies, Home Economics, and CCA. Senior Secondary offers specialized standalone tracks: Science (Physics, Chemistry, Biology, Further Mathematics, Technical Drawing), Art (Literature-in-English, Government, CRS, Yoruba, French), and Commercial (Commerce, Financial Accounting, Economics, ICT)."
+              }
+            },
+            {
+              "@type": "Question",
+              "name": "What are the school opening hours and official contact phone and WhatsApp numbers?",
+              "acceptedAnswer": {
+                "@type": "Answer",
+                "text": "School hours are Monday to Friday from 07:30 AM to 03:30 PM. You can reach the school office by phone at +234 805 650 7252, via WhatsApp Parent Desk at +234 708 559 6586, or by email at Godshandschool70@gmail.com."
+              }
+            },
+            {
+              "@type": "Question",
+              "name": "Does the school provide digital timetables, gate attendance tracking, and student ID cards?",
+              "acceptedAnswer": {
+                "@type": "Answer",
+                "text": "Yes. The portal provides class and examination timetables, downloadable Student ID cards (PDF), QR gate attendance passes scanned at school entry, and direct parent-staff messaging."
               }
             }
           ]
@@ -189,7 +490,7 @@
                 <li>Nursery 1–2: ₦26,000 – ₦28,000 per term</li>
                 <li>Basic / Primary 1–5: ₦30,000 – ₦53,000 per term</li>
                 <li>Junior Secondary (JSS 1–3): ₦50,000 – ₦52,000 per term</li>
-                <li>Senior Secondary (SS 1–3 Science, Commerce &amp; Arts): ₦57,000 – ₦67,000 per term</li>
+                <li>Senior Secondary (SS 1–3 Science, Art &amp; Commercial): ₦57,000 – ₦67,000 per term</li>
             </ul>
             <p>Please enable JavaScript to access the interactive Admissions, School Fees Checker, Parent Portal, Student Portal, and Parent Result Checker.</p>
         </main>

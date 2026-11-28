@@ -1,8 +1,50 @@
 
 import { AppState, UserPagesAccessState, SchoolBankAccountConfig, CallRecording, GradingCriterion, ResultCheckerFeeRecord, ExamTimetable } from '../types';
-import { INITIAL_FEES, APP_STORAGE_KEY, DEFAULT_BANK_ACCOUNT_CONFIG, DEFAULT_GRADING_CRITERIA, GRADE_ORDER } from '../constants';
-import { INITIAL_DEFAULT_TIMETABLES } from '../constants/timetableDefaults';
+import { INITIAL_FEES, APP_STORAGE_KEY, DEFAULT_BANK_ACCOUNT_CONFIG, DEFAULT_GRADING_CRITERIA, GRADE_ORDER, expandLegacySssGradesList } from '../constants';
+import { INITIAL_DEFAULT_TIMETABLES, createDefaultClassTimetable } from '../constants/timetableDefaults';
 import { INITIAL_STUDENT_HASH, INITIAL_PARENT_HASH } from '../utils/authSecurity';
+
+const migrateStandaloneSssExamTimetable = (et: ExamTimetable): ExamTimetable => {
+  const legacyRegex = /^sss?\s*([1-3])\s*\(commerce\s*(?:&|and)\s*arts?\)$/i;
+  const rawCols = (et.columns && et.columns.length > 0) ? et.columns : [...GRADE_ORDER];
+  const nextCols: string[] = [];
+  rawCols.forEach(col => {
+    const m = (col || '').trim().match(legacyRegex);
+    if (m) {
+      const num = m[1];
+      const artCol = `SS ${num} (Art)`;
+      const commCol = `SS ${num} (Commercial)`;
+      if (!nextCols.includes(artCol)) nextCols.push(artCol);
+      if (!nextCols.includes(commCol)) nextCols.push(commCol);
+    } else if (!nextCols.includes(col)) {
+      nextCols.push(col);
+    }
+  });
+
+  const nextRows = (et.rows || []).map(row => {
+    const map = { ...(row.subjectsByGrade || {}) };
+    let changed = false;
+    Object.keys(map).forEach(key => {
+      const m = key.trim().match(legacyRegex);
+      if (m) {
+        const num = m[1];
+        const artKey = `SS ${num} (Art)`;
+        const commKey = `SS ${num} (Commercial)`;
+        if (map[artKey] === undefined) map[artKey] = map[key];
+        if (map[commKey] === undefined) map[commKey] = map[key];
+        delete map[key];
+        changed = true;
+      }
+    });
+    return changed ? { ...row, subjectsByGrade: map } : row;
+  });
+
+  return {
+    ...et,
+    columns: nextCols,
+    rows: nextRows,
+  };
+};
 
 export const DEFAULT_EXAM_TIMETABLES: ExamTimetable[] = [
   {
@@ -38,11 +80,14 @@ export const DEFAULT_EXAM_TIMETABLES: ExamTimetable[] = [
           'JSS 2': 'Mathematics',
           'JSS 3': 'Mathematics',
           'SS 1 (Science)': 'Mathematics',
-          'SS 1 (Commerce and Arts)': 'Mathematics',
+          'SS 1 (Art)': 'Mathematics',
+          'SS 1 (Commercial)': 'Mathematics',
           'SS 2 (Science)': 'Mathematics',
-          'SS 2 (Commerce and Arts)': 'Mathematics',
+          'SS 2 (Art)': 'Mathematics',
+          'SS 2 (Commercial)': 'Mathematics',
           'SS 3 (Science)': 'Mathematics',
-          'SS 3 (Commerce and Arts)': 'Mathematics'
+          'SS 3 (Art)': 'Mathematics',
+          'SS 3 (Commercial)': 'Mathematics'
         }
       },
       {
@@ -66,11 +111,14 @@ export const DEFAULT_EXAM_TIMETABLES: ExamTimetable[] = [
           'JSS 2': 'Civic Education',
           'JSS 3': 'Civic Education',
           'SS 1 (Science)': 'Civic Education',
-          'SS 1 (Commerce and Arts)': 'Civic Education',
+          'SS 1 (Art)': 'Civic Education',
+          'SS 1 (Commercial)': 'Civic Education',
           'SS 2 (Science)': 'Civic Education',
-          'SS 2 (Commerce and Arts)': 'Civic Education',
+          'SS 2 (Art)': 'Civic Education',
+          'SS 2 (Commercial)': 'Civic Education',
           'SS 3 (Science)': 'Civic Education',
-          'SS 3 (Commerce and Arts)': 'Civic Education'
+          'SS 3 (Art)': 'Civic Education',
+          'SS 3 (Commercial)': 'Civic Education'
         }
       },
       {
@@ -94,11 +142,14 @@ export const DEFAULT_EXAM_TIMETABLES: ExamTimetable[] = [
           'JSS 2': 'English Language',
           'JSS 3': 'English Language',
           'SS 1 (Science)': 'English Language',
-          'SS 1 (Commerce and Arts)': 'English Language',
+          'SS 1 (Art)': 'English Language',
+          'SS 1 (Commercial)': 'English Language',
           'SS 2 (Science)': 'English Language',
-          'SS 2 (Commerce and Arts)': 'English Language',
+          'SS 2 (Art)': 'English Language',
+          'SS 2 (Commercial)': 'English Language',
           'SS 3 (Science)': 'English Language',
-          'SS 3 (Commerce and Arts)': 'English Language'
+          'SS 3 (Art)': 'English Language',
+          'SS 3 (Commercial)': 'English Language'
         }
       },
       {
@@ -119,11 +170,14 @@ export const DEFAULT_EXAM_TIMETABLES: ExamTimetable[] = [
           'JSS 2': 'Basic Science',
           'JSS 3': 'Basic Science',
           'SS 1 (Science)': 'Biology',
-          'SS 1 (Commerce and Arts)': 'Biology',
+          'SS 1 (Art)': 'Literature-in-English',
+          'SS 1 (Commercial)': 'Commerce',
           'SS 2 (Science)': 'Biology',
-          'SS 2 (Commerce and Arts)': 'Biology',
+          'SS 2 (Art)': 'Literature-in-English',
+          'SS 2 (Commercial)': 'Commerce',
           'SS 3 (Science)': 'Biology',
-          'SS 3 (Commerce and Arts)': 'Biology'
+          'SS 3 (Art)': 'Literature-in-English',
+          'SS 3 (Commercial)': 'Commerce'
         }
       },
       {
@@ -142,11 +196,14 @@ export const DEFAULT_EXAM_TIMETABLES: ExamTimetable[] = [
           'JSS 2': 'Business Studies',
           'JSS 3': 'Business Studies',
           'SS 1 (Science)': 'Economics',
-          'SS 1 (Commerce and Arts)': 'Economics',
+          'SS 1 (Art)': 'Government',
+          'SS 1 (Commercial)': 'Financial Accounting',
           'SS 2 (Science)': 'Economics',
-          'SS 2 (Commerce and Arts)': 'Economics',
+          'SS 2 (Art)': 'Government',
+          'SS 2 (Commercial)': 'Financial Accounting',
           'SS 3 (Science)': 'Economics',
-          'SS 3 (Commerce and Arts)': 'Economics'
+          'SS 3 (Art)': 'Government',
+          'SS 3 (Commercial)': 'Financial Accounting'
         }
       }
     ]
@@ -792,7 +849,13 @@ export const stateService = {
             ...INITIAL_FEES,
             ...(parsed.fees || {})
           },
-          teachers: parsed.teachers || [],
+          teachers: (parsed.teachers || []).map((t: any) => ({
+            ...t,
+            assignedGrades: expandLegacySssGradesList(t.assignedGrades || []),
+            classTeacherGrade: t.classTeacherGrade && /commerce\s*(?:&|and)\s*arts?/i.test(t.classTeacherGrade)
+              ? t.classTeacherGrade.replace(/\(commerce\s*(?:&|and)\s*arts?\)/i, '(Art)')
+              : t.classTeacherGrade,
+          })),
           studentAccounts: (parsed.studentAccounts && parsed.studentAccounts.length > 0) ? parsed.studentAccounts : DEFAULT_STATE.studentAccounts,
           parents: (parsed.parents && parsed.parents.length > 0) ? parsed.parents : (DEFAULT_STATE.parents || []),
           payments: parsed.payments || [],
@@ -807,7 +870,17 @@ export const stateService = {
           assignmentSubmissions: parsed.assignmentSubmissions || [],
           resultPublishRequests: parsed.resultPublishRequests || [],
           timedStaffDelegations: parsed.timedStaffDelegations || [],
-          timetables: (parsed.timetables && parsed.timetables.length > 0) ? parsed.timetables : DEFAULT_STATE.timetables,
+          timetables: (() => {
+            const base = (parsed.timetables && parsed.timetables.length > 0) ? [...parsed.timetables] : [...DEFAULT_STATE.timetables];
+            // Ensure standalone SS 1/2/3 Science, Art, Commercial weekly timetables exist
+            const ssGrades = GRADE_ORDER.filter(g => /^SS\s+[1-3]\s*\(/i.test(g));
+            ssGrades.forEach(g => {
+              if (!base.some(t => t.grade === g)) {
+                base.push(createDefaultClassTimetable(g, parsed.activeTerm || 'First Term'));
+              }
+            });
+            return base;
+          })(),
           examTimetables: (parsed.examTimetables && parsed.examTimetables.length > 0)
             ? parsed.examTimetables.map((et: ExamTimetable) => {
                 // Upgrade untouched legacy seed timetable so Basic 1-5, JSS 1-3, and SS 1-3 share identical subjects
@@ -817,7 +890,7 @@ export const stateService = {
                 ) {
                   return DEFAULT_EXAM_TIMETABLES[0];
                 }
-                return et;
+                return migrateStandaloneSssExamTimetable(et);
               })
             : DEFAULT_EXAM_TIMETABLES,
           parentStaffMessages: (parsed.parentStaffMessages && parsed.parentStaffMessages.length > 0) ? parsed.parentStaffMessages : DEFAULT_STATE.parentStaffMessages,

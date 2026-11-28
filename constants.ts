@@ -1,6 +1,10 @@
 
 import { FeeStructure, GradeLevel, SchoolBankAccountConfig, GradingCriterion } from './types';
 
+export const SSS_STREAMS = ['Science', 'Art', 'Commercial'] as const;
+export type SssStream = typeof SSS_STREAMS[number];
+export const SSS_BASE_CLASSES = ['SS 1', 'SS 2', 'SS 3'] as const;
+
 export const INITIAL_FEES: FeeStructure = {
   'Crèche': 22000,
   'crèche': 22000,
@@ -35,26 +39,53 @@ export const INITIAL_FEES: FeeStructure = {
   'jss3': 52000,
   'SS 1 (Science)': 60000,
   'SS1 (Science)': 60000,
+  'ss 1 (science)': 60000,
   'ss1 (science)': 60000,
+  'SS 1 (Art)': 57000,
+  'SS1 (Art)': 57000,
+  'ss 1 (art)': 57000,
+  'ss1 (art)': 57000,
+  'SS 1 (Commercial)': 57000,
+  'SS1 (Commercial)': 57000,
+  'ss 1 (commercial)': 57000,
+  'ss1 (commercial)': 57000,
+  'SS 2 (Science)': 65000,
+  'SS2 (Science)': 65000,
+  'ss 2 (science)': 65000,
+  'ss2(science)': 65000,
+  'SS 2 (Art)': 60000,
+  'SS2 (Art)': 60000,
+  'ss 2 (art)': 60000,
+  'ss2 (art)': 60000,
+  'SS 2 (Commercial)': 60000,
+  'SS2 (Commercial)': 60000,
+  'ss 2 (commercial)': 60000,
+  'ss2 (commercial)': 60000,
+  'SS 3 (Science)': 67000,
+  'SS3 (Science)': 67000,
+  'ss 3 (science)': 67000,
+  'ss3(science)': 67000,
+  'SS 3 (Art)': 62000,
+  'SS3 (Art)': 62000,
+  'ss 3 (art)': 62000,
+  'ss3 (art)': 62000,
+  'SS 3 (Commercial)': 62000,
+  'SS3 (Commercial)': 62000,
+  'ss 3 (commercial)': 62000,
+  'ss3 (commercial)': 62000,
+  // Legacy fallback mappings for older student records
   'SS 1 (Commerce and Arts)': 57000,
   'SS 1 (Commerce & Arts)': 57000,
   'SS1 (Commerce and Arts)': 57000,
   'ss1 (commerce and arts)': 57000,
-  'SS 2 (Science)': 65000,
-  'SS2 (Science)': 65000,
-  'ss2(science)': 65000,
   'SS 2 (Commerce and Arts)': 60000,
   'SS 2 (Commerce & Arts)': 60000,
   'SS2 (Commerce and Arts)': 60000,
   'ss2(commerce and arts)': 60000,
-  'SS 3 (Science)': 67000,
-  'SS3 (Science)': 67000,
-  'ss3(science)': 67000,
   'SS 3 (Commerce and Arts)': 62000,
   'SS 3 (Commerce & Arts)': 62000,
   'SS3 (Commerce and Arts)': 62000,
   'ss3(commerce and arts)': 62000,
-  // Backward compatibility mappings
   'KG 1': 22000,
   'KG 2': 23000,
   'Primary 1': 30000,
@@ -75,9 +106,9 @@ export const GRADE_GROUPS = [
   { 
     name: 'Senior Secondary', 
     levels: [
-      'SS 1 (Science)', 'SS 1 (Commerce and Arts)',
-      'SS 2 (Science)', 'SS 2 (Commerce and Arts)',
-      'SS 3 (Science)', 'SS 3 (Commerce and Arts)'
+      'SS 1 (Science)', 'SS 1 (Art)', 'SS 1 (Commercial)',
+      'SS 2 (Science)', 'SS 2 (Art)', 'SS 2 (Commercial)',
+      'SS 3 (Science)', 'SS 3 (Art)', 'SS 3 (Commercial)'
     ] 
   },
 ];
@@ -97,20 +128,50 @@ export const GRADE_ORDER: GradeLevel[] = [
   'JSS 2',
   'JSS 3',
   'SS 1 (Science)',
-  'SS 1 (Commerce and Arts)',
+  'SS 1 (Art)',
+  'SS 1 (Commercial)',
   'SS 2 (Science)',
-  'SS 2 (Commerce and Arts)',
+  'SS 2 (Art)',
+  'SS 2 (Commercial)',
   'SS 3 (Science)',
-  'SS 3 (Commerce and Arts)'
+  'SS 3 (Art)',
+  'SS 3 (Commercial)'
 ];
+
+export const expandLegacySssGrade = (grade: string): GradeLevel[] => {
+  const clean = (grade || '').trim();
+  const match = clean.match(/^sss?\s*([1-3])\s*\((commerce\s*(?:&|and)\s*arts?)\)$/i);
+  if (match) {
+    const num = match[1];
+    return [`SS ${num} (Art)` as GradeLevel, `SS ${num} (Commercial)` as GradeLevel];
+  }
+  return clean ? [clean as GradeLevel] : [];
+};
+
+export const expandLegacySssGradesList = (grades: string[] = []): GradeLevel[] => {
+  const set = new Set<GradeLevel>();
+  grades.forEach(g => {
+    expandLegacySssGrade(g).forEach(expanded => set.add(expanded));
+  });
+  return Array.from(set);
+};
 
 export const APP_STORAGE_KEY = 'gods_hand_school_v1';
 
 export const getNextGradeLevel = (currentGrade: string): string | null => {
   if (!currentGrade) return null;
   const normalized = currentGrade.trim();
-  
-  // Direct match in GRADE_ORDER
+
+  // Preserve Senior Secondary stream on promotion (SS 1 -> SS 2 -> SS 3)
+  const ssStreamMatch = normalized.match(/^sss?\s*([1-3])\s*\((.+)\)$/i);
+  if (ssStreamMatch) {
+    const num = parseInt(ssStreamMatch[1], 10);
+    const streamRaw = ssStreamMatch[2].trim();
+    if (num >= 3) return null;
+    return `SS ${num + 1} (${streamRaw})`;
+  }
+
+  // Direct match in non-SSS portion of GRADE_ORDER
   const idx = GRADE_ORDER.indexOf(normalized as GradeLevel);
   if (idx !== -1) {
     if (idx < GRADE_ORDER.length - 1) {

@@ -24,7 +24,7 @@ export const StudentAssignmentsViewer: React.FC<StudentAssignmentsViewerProps> =
   const [previewImage, setPreviewImage] = useState<string | null>(null);
 
   // Filter assignments matching the student's current grade
-  // Also support matching 'SS 1 (Science)' or 'SS 1 (Commerce & Arts)' to 'SSS 1'
+  // Also support matching 'SS 1 (Science)', 'SS 1 (Art)', or 'SS 1 (Commercial)' to 'SSS 1'
   const studentGradeClean = (student.grade || '').trim().toLowerCase();
   
   const classAssignments = assignments.filter(a => {

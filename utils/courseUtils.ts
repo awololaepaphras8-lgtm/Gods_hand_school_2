@@ -128,7 +128,7 @@ export function getGradeLookupAliases(grade: string): string[] {
     keys.add('jss 1-3');
   }
 
-  // SS / SSS 1-3 (both stream-specific and legacy)
+  // SS / SSS 1-3 (standalone Science, Art, Commercial + legacy compatibility)
   const ssStreamMatch = lower.match(/^sss?\s*(\d+)\s*\((.+)\)$/i);
   if (ssStreamMatch) {
     const num = ssStreamMatch[1];
@@ -140,6 +140,17 @@ export function getGradeLookupAliases(grade: string): string[] {
     keys.add(`ss ${num} (${streamAmp})`);
     keys.add(`ss${num} (${streamAmp})`);
     keys.add(`sss ${num} (${streamAmp})`);
+    if (stream === 'art' || stream === 'arts') {
+      keys.add(`ss ${num} (art)`);
+      keys.add(`ss${num} (art)`);
+      keys.add(`ss ${num} (arts)`);
+      keys.add(`ss${num} (arts)`);
+    } else if (stream === 'commercial' || stream === 'commerce') {
+      keys.add(`ss ${num} (commercial)`);
+      keys.add(`ss${num} (commercial)`);
+      keys.add(`ss ${num} (commerce)`);
+      keys.add(`ss${num} (commerce)`);
+    }
     keys.add(`sss ${num}`);
     keys.add(`ss ${num}`);
     keys.add('ss 1–3');
@@ -153,8 +164,8 @@ export function getGradeLookupAliases(grade: string): string[] {
       keys.add(`sss ${num}`);
       keys.add(`sss${num}`);
       keys.add(`ss ${num} (science)`);
-      keys.add(`ss ${num} (commerce and arts)`);
-      keys.add(`ss ${num} (commerce & arts)`);
+      keys.add(`ss ${num} (art)`);
+      keys.add(`ss ${num} (commercial)`);
       keys.add('ss 1–3');
       keys.add('ss 1-3');
     }
