@@ -412,6 +412,47 @@ CREATE TABLE IF NOT EXISTS public.school_settings (
   updated_by TEXT DEFAULT 'School Administrator'
 );
 
+CREATE TABLE IF NOT EXISTS public.cbt_exams (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  grade TEXT NOT NULL,
+  duration_minutes INT NOT NULL CHECK (duration_minutes > 0),
+  is_published BOOLEAN DEFAULT TRUE NOT NULL,
+  created_by TEXT DEFAULT 'School Administrator',
+  created_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL,
+  updated_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS public.cbt_questions (
+  id TEXT PRIMARY KEY,
+  exam_id TEXT NOT NULL REFERENCES public.cbt_exams(id) ON DELETE CASCADE,
+  question_text TEXT NOT NULL,
+  option_a TEXT NOT NULL,
+  option_b TEXT NOT NULL,
+  option_c TEXT NOT NULL,
+  option_d TEXT NOT NULL,
+  correct_option TEXT NOT NULL CHECK (correct_option IN ('A', 'B', 'C', 'D')),
+  question_order INT DEFAULT 0 NOT NULL,
+  created_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS public.cbt_attempts (
+  id TEXT PRIMARY KEY,
+  exam_id TEXT NOT NULL REFERENCES public.cbt_exams(id) ON DELETE CASCADE,
+  student_name TEXT NOT NULL,
+  student_id TEXT,
+  grade TEXT,
+  answers JSONB DEFAULT '{}'::jsonb NOT NULL,
+  score INT NOT NULL,
+  total_questions INT NOT NULL,
+  percentage NUMERIC(5, 2) NOT NULL,
+  time_taken_seconds INT DEFAULT 0 NOT NULL,
+  submitted_reason TEXT DEFAULT 'manual' NOT NULL CHECK (submitted_reason IN ('manual', 'timeout')),
+  started_at TIMESTAMPTZ,
+  submitted_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL
+);
+
 -- PHASE 3: SAFE COLUMN UPGRADES & CONSTRAINT MIGRATIONS
 DO $$
 BEGIN
@@ -521,6 +562,11 @@ CREATE INDEX IF NOT EXISTS idx_attendance_student_date ON public.attendance_reco
 CREATE INDEX IF NOT EXISTS idx_results_student_name ON public.student_results(student_name);
 CREATE INDEX IF NOT EXISTS idx_results_student_id ON public.student_results(student_id);
 CREATE INDEX IF NOT EXISTS idx_results_term ON public.student_results(term);
+CREATE INDEX IF NOT EXISTS idx_cbt_exams_grade ON public.cbt_exams(grade);
+CREATE INDEX IF NOT EXISTS idx_cbt_questions_exam_id ON public.cbt_questions(exam_id);
+CREATE INDEX IF NOT EXISTS idx_cbt_questions_order ON public.cbt_questions(exam_id, question_order);
+CREATE INDEX IF NOT EXISTS idx_cbt_attempts_exam_id ON public.cbt_attempts(exam_id);
+CREATE INDEX IF NOT EXISTS idx_cbt_attempts_submitted ON public.cbt_attempts(submitted_at DESC);
 
 -- PHASE 5: HELPER FUNCTIONS & AUTH
 CREATE OR REPLACE FUNCTION is_admin()
@@ -782,6 +828,24 @@ CREATE POLICY "Anyone can read school settings" ON public.school_settings FOR SE
 DROP POLICY IF EXISTS "Admins can update school settings" ON public.school_settings;
 CREATE POLICY "Admins can update school settings" ON public.school_settings FOR ALL USING (true) WITH CHECK (true);
 
+ALTER TABLE public.cbt_exams ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Anyone can read cbt exams" ON public.cbt_exams;
+CREATE POLICY "Anyone can read cbt exams" ON public.cbt_exams FOR SELECT USING (true);
+DROP POLICY IF EXISTS "Admins and staff can manage cbt exams" ON public.cbt_exams;
+CREATE POLICY "Admins and staff can manage cbt exams" ON public.cbt_exams FOR ALL USING (true) WITH CHECK (true);
+
+ALTER TABLE public.cbt_questions ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Anyone can read cbt questions" ON public.cbt_questions;
+CREATE POLICY "Anyone can read cbt questions" ON public.cbt_questions FOR SELECT USING (true);
+DROP POLICY IF EXISTS "Admins and staff can manage cbt questions" ON public.cbt_questions;
+CREATE POLICY "Admins and staff can manage cbt questions" ON public.cbt_questions FOR ALL USING (true) WITH CHECK (true);
+
+ALTER TABLE public.cbt_attempts ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Anyone can read cbt attempts" ON public.cbt_attempts;
+CREATE POLICY "Anyone can read cbt attempts" ON public.cbt_attempts FOR SELECT USING (true);
+DROP POLICY IF EXISTS "Students can submit and admins can manage cbt attempts" ON public.cbt_attempts;
+CREATE POLICY "Students can submit and admins can manage cbt attempts" ON public.cbt_attempts FOR ALL USING (true) WITH CHECK (true);
+
 -- PHASE 7: SUPABASE REALTIME CONFIGURATION
 ALTER TABLE public.profiles REPLICA IDENTITY FULL;
 ALTER TABLE public.students REPLICA IDENTITY FULL;
@@ -814,6 +878,9 @@ ALTER TABLE public.assignment_submissions REPLICA IDENTITY FULL;
 ALTER TABLE public.result_checker_fees REPLICA IDENTITY FULL;
 ALTER TABLE public.grading_criteria REPLICA IDENTITY FULL;
 ALTER TABLE public.school_settings REPLICA IDENTITY FULL;
+ALTER TABLE public.cbt_exams REPLICA IDENTITY FULL;
+ALTER TABLE public.cbt_questions REPLICA IDENTITY FULL;
+ALTER TABLE public.cbt_attempts REPLICA IDENTITY FULL;
 
 DO $$
 DECLARE
@@ -825,7 +892,7 @@ DECLARE
     'result_publish_requests', 'timed_staff_delegations', 'user_pages_access', 'timetables',
     'parent_staff_messages', 'chat_channels', 'chat_messages', 'meetings', 'call_sessions', 'admin_realtime_events',
     'call_recordings', 'school_bank_account_config', 'call_signals', 'assignments', 'assignment_submissions',
-    'result_checker_fees', 'grading_criteria', 'school_settings'
+    'result_checker_fees', 'grading_criteria', 'school_settings', 'cbt_exams', 'cbt_questions', 'cbt_attempts'
   ];
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_publication WHERE pubname = 'supabase_realtime') THEN
@@ -939,12 +1006,12 @@ VALUES
   ('STU-2', 'Grace Adebayo', 'JSS 2', 'grace.old@Godshand.sch.ng', '703b0a3d6ad75b649a28adde7d83c6251da457549263bc7ff45ec709b0a8448b', TRUE, 'First Term', 2021),
   ('STU-3', 'Boluwatife Adeleke', 'Primary 1', 'bolu.adeleke@Godshand.sch.ng', '703b0a3d6ad75b649a28adde7d83c6251da457549263bc7ff45ec709b0a8448b', TRUE, 'First Term', 2024),
   ('STU-4', 'Zainab Danjuma', 'SS 1 (Science)', 'zainab.d@Godshand.sch.ng', '703b0a3d6ad75b649a28adde7d83c6251da457549263bc7ff45ec709b0a8448b', TRUE, 'First Term', 2023)
-ON CONFLICT (id) DO NOTHING;
+ON CONFLICT DO NOTHING;
 
 INSERT INTO public.parents (id, full_name, email, phone, password_hash, relationship, address)
 VALUES
   ('PAR-1', 'Mrs. Folashade Adebayo', 'parent@Godshand.sch.ng', '08034567890', '82e3edf5f5f3a46b5f94579b61817fd9a1f356adcef5ee22da3b96ef775c4860', 'Mother', 'Oluwatedo Area, Wire & Cable, Apata, Ibadan')
-ON CONFLICT (id) DO NOTHING;
+ON CONFLICT DO NOTHING;
 
 INSERT INTO public.parent_student_links (parent_id, student_id, linked_by, is_active)
 VALUES
@@ -952,12 +1019,12 @@ VALUES
   ('PAR-1', 'GHS202611001', 'admin', TRUE),
   ('PAR-1', 'STU-1', 'admin', TRUE),
   ('PAR-1', 'STU-2', 'admin', TRUE)
-ON CONFLICT (parent_id, student_id) DO NOTHING;
+ON CONFLICT DO NOTHING;
 
 INSERT INTO public.teacher_accounts (id, username, password_hash, assigned_grades, allowed_pages)
 VALUES
   ('TCH-1', 'staff', '10176e7b7b24d317acfcf8d2064cfd2f24e154f7b5a96603077d5ef813d6a6b6', ARRAY['Primary 1', 'Primary 2', 'Primary 3', 'Primary 4', 'Primary 5', 'Primary 6'], ARRAY['overview', 'parentMessages', 'attendanceScanning', 'attendance', 'students', 'timetable', 'termStats', 'grading', 'courses'])
-ON CONFLICT (username) DO NOTHING;
+ON CONFLICT DO NOTHING;
 
 INSERT INTO public.courses (id, name, grade, description)
 VALUES
@@ -966,13 +1033,13 @@ VALUES
   ('c3', 'Basic Science', 'Primary 1', 'Introductory environmental and natural science.'),
   ('c4', 'Mathematics', 'Primary 4', 'Fractions, decimals, word problems, and geometry.'),
   ('c5', 'English Language', 'Primary 4', 'Comprehension, essays, and advanced parts of speech.')
-ON CONFLICT (id) DO NOTHING;
+ON CONFLICT DO NOTHING;
 
 INSERT INTO public.announcements (id, title, content, date)
 VALUES
   ('ann-1', 'Welcome to the New Academic Session', 'We warmly welcome all new and returning pupils to God''s Hand International Model School. Let us have a fruitful and faith-filled term!', '9/1/2026'),
   ('ann-2', 'Tuition Fee Payment Reminder', 'Parents are kindly requested to settle first term fees on or before resumption to enable seamless access and gate clearance for their children.', '9/5/2026')
-ON CONFLICT (id) DO NOTHING;
+ON CONFLICT DO NOTHING;
 
 INSERT INTO public.user_pages_access (id, all_pages_closed, global_closed_message, pages)
 VALUES (
@@ -991,7 +1058,7 @@ VALUES
   ('study', 'students-study-circle', 'Pupil study group, homework questions and academic quizzes', '📚', 'Continuous Learning'),
   ('staff', 'staff-briefing-room', 'Teachers and admin lesson preparations and academic sync', '👔', 'Staff Faculty Only'),
   ('sports', 'clubs-sports-faith', 'Inter-house sports, debating society, choir and fellowships', '🏆', 'Co-Curricular Activities')
-ON CONFLICT (id) DO NOTHING;
+ON CONFLICT DO NOTHING;
 
 INSERT INTO public.parent_staff_messages (
   id, parent_id, parent_name, parent_email, staff_id, staff_name,
@@ -1000,14 +1067,14 @@ INSERT INTO public.parent_staff_messages (
 VALUES
   ('PSM-1', 'PAR-1', 'Mrs. Folashade Adebayo', 'parent@Godshand.sch.ng', 'staff', 'Mr. David Adeleke', 'STU-1', 'Samuel Adebayo', 'Primary 4', 'Academic Progress & Homework Inquiry', 'Good morning Mr. Adeleke, please I would like to confirm Samuel''s homework submission for Mathematics yesterday.', 'parent', 'inquiry', TRUE),
   ('PSM-2', 'PAR-1', 'Mrs. Folashade Adebayo', 'parent@Godshand.sch.ng', 'staff', 'Mr. David Adeleke', 'STU-1', 'Samuel Adebayo', 'Primary 4', 'Academic Progress & Homework Inquiry', 'Good afternoon Mrs. Adebayo! Yes, Samuel submitted his arithmetic exercises on time and scored 95%. He is doing exceptionally well in class.', 'teacher', 'normal', TRUE)
-ON CONFLICT (id) DO NOTHING;
+ON CONFLICT DO NOTHING;
 
 INSERT INTO public.meetings (
   id, title, room_code, host_name, host_role, description, scheduled_time, status, participants_count, meeting_link
 )
 VALUES
   ('MTG-1', 'Termly General PTA Virtual Assembly & Orientation', 'GHS-PTA-2026', 'Proprietor & Head of School', 'ADMIN', 'Review of academic calendar, terminal results release, and student gate security protocol.', 'Saturday 10:00 AM', 'active', 14, 'https://www.godshandmodelschool.com/meet/GHS-PTA-2026')
-ON CONFLICT (id) DO NOTHING;
+ON CONFLICT DO NOTHING;
 
 INSERT INTO public.school_bank_account_config (
   id, bank_name, account_number, account_name, payment_instructions, result_checker_fee, updated_at, updated_by
@@ -3007,11 +3074,11 @@ BEGIN
 
     INSERT INTO public.courses (id, name, grade, description, created_at, updated_at)
     VALUES (v_rec.id || '-art', v_rec.name, v_art_grade, v_rec.description, v_rec.created_at, timezone('utc'::text, now()))
-    ON CONFLICT (id) DO NOTHING;
+    ON CONFLICT DO NOTHING;
 
     INSERT INTO public.courses (id, name, grade, description, created_at, updated_at)
     VALUES (v_rec.id || '-comm', v_rec.name, v_comm_grade, v_rec.description, v_rec.created_at, timezone('utc'::text, now()))
-    ON CONFLICT (id) DO NOTHING;
+    ON CONFLICT DO NOTHING;
 
     DELETE FROM public.courses WHERE id = v_rec.id;
   END LOOP;
@@ -3021,8 +3088,8 @@ END $$;
 DELETE FROM public.courses a
 USING public.courses b
 WHERE a.ctid < b.ctid
-  AND lower(trim(regexp_replace(a.name, '\\s+', ' ', 'g'))) = lower(trim(regexp_replace(b.name, '\\s+', ' ', 'g')))
-  AND lower(trim(regexp_replace(a.grade, '\\s+', ' ', 'g'))) = lower(trim(regexp_replace(b.grade, '\\s+', ' ', 'g')));
+  AND lower(trim(a.name)) = lower(trim(b.name))
+  AND lower(trim(a.grade)) = lower(trim(b.grade));
 
 -- 3. PERFORMANCE & DEDUPLICATION INDEXES
 CREATE INDEX IF NOT EXISTS idx_courses_grade ON public.courses(grade);
@@ -3570,6 +3637,137 @@ export const downloadStaffAssignmentSql = (): void => {
     'application/sql;charset=utf-8;'
   );
 };
+
+export const SUPABASE_CBT_SQL = `-- ==============================================================================
+-- GOD'S HAND INTERNATIONAL MODEL SCHOOL - TIMED OBJECTIVE CBT MODULE SQL
+-- Tables: public.cbt_exams, public.cbt_questions, public.cbt_attempts
+-- Paste directly into Supabase SQL Editor and click RUN
+-- ==============================================================================
+
+CREATE TABLE IF NOT EXISTS public.cbt_exams (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  grade TEXT NOT NULL,
+  duration_minutes INT NOT NULL CHECK (duration_minutes > 0),
+  is_published BOOLEAN DEFAULT TRUE NOT NULL,
+  created_by TEXT DEFAULT 'School Administrator',
+  created_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL,
+  updated_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS public.cbt_questions (
+  id TEXT PRIMARY KEY,
+  exam_id TEXT NOT NULL REFERENCES public.cbt_exams(id) ON DELETE CASCADE,
+  question_text TEXT NOT NULL,
+  option_a TEXT NOT NULL,
+  option_b TEXT NOT NULL,
+  option_c TEXT NOT NULL,
+  option_d TEXT NOT NULL,
+  correct_option TEXT NOT NULL CHECK (correct_option IN ('A', 'B', 'C', 'D')),
+  question_order INT DEFAULT 0 NOT NULL,
+  created_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS public.cbt_attempts (
+  id TEXT PRIMARY KEY,
+  exam_id TEXT NOT NULL REFERENCES public.cbt_exams(id) ON DELETE CASCADE,
+  student_name TEXT NOT NULL,
+  student_id TEXT,
+  grade TEXT,
+  answers JSONB DEFAULT '{}'::jsonb NOT NULL,
+  score INT NOT NULL,
+  total_questions INT NOT NULL,
+  percentage NUMERIC(5, 2) NOT NULL,
+  time_taken_seconds INT DEFAULT 0 NOT NULL,
+  submitted_reason TEXT DEFAULT 'manual' NOT NULL CHECK (submitted_reason IN ('manual', 'timeout')),
+  started_at TIMESTAMPTZ,
+  submitted_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_cbt_exams_grade ON public.cbt_exams(grade);
+CREATE INDEX IF NOT EXISTS idx_cbt_questions_exam_id ON public.cbt_questions(exam_id);
+CREATE INDEX IF NOT EXISTS idx_cbt_questions_order ON public.cbt_questions(exam_id, question_order);
+CREATE INDEX IF NOT EXISTS idx_cbt_attempts_exam_id ON public.cbt_attempts(exam_id);
+CREATE INDEX IF NOT EXISTS idx_cbt_attempts_submitted ON public.cbt_attempts(submitted_at DESC);
+
+GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
+GRANT ALL ON public.cbt_exams TO anon, authenticated, service_role;
+GRANT ALL ON public.cbt_questions TO anon, authenticated, service_role;
+GRANT ALL ON public.cbt_attempts TO anon, authenticated, service_role;
+
+ALTER TABLE public.cbt_exams ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Anyone can read cbt exams" ON public.cbt_exams;
+CREATE POLICY "Anyone can read cbt exams" ON public.cbt_exams FOR SELECT USING (true);
+DROP POLICY IF EXISTS "Admins and staff can manage cbt exams" ON public.cbt_exams;
+CREATE POLICY "Admins and staff can manage cbt exams" ON public.cbt_exams FOR ALL USING (true) WITH CHECK (true);
+
+ALTER TABLE public.cbt_questions ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Anyone can read cbt questions" ON public.cbt_questions;
+CREATE POLICY "Anyone can read cbt questions" ON public.cbt_questions FOR SELECT USING (true);
+DROP POLICY IF EXISTS "Admins and staff can manage cbt questions" ON public.cbt_questions;
+CREATE POLICY "Admins and staff can manage cbt questions" ON public.cbt_questions FOR ALL USING (true) WITH CHECK (true);
+
+ALTER TABLE public.cbt_attempts ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Anyone can read cbt attempts" ON public.cbt_attempts;
+CREATE POLICY "Anyone can read cbt attempts" ON public.cbt_attempts FOR SELECT USING (true);
+DROP POLICY IF EXISTS "Students can submit and admins can manage cbt attempts" ON public.cbt_attempts;
+CREATE POLICY "Students can submit and admins can manage cbt attempts" ON public.cbt_attempts FOR ALL USING (true) WITH CHECK (true);
+
+ALTER TABLE public.cbt_exams REPLICA IDENTITY FULL;
+ALTER TABLE public.cbt_questions REPLICA IDENTITY FULL;
+ALTER TABLE public.cbt_attempts REPLICA IDENTITY FULL;
+
+DO $$
+DECLARE
+  t text;
+  tables text[] := ARRAY['cbt_exams', 'cbt_questions', 'cbt_attempts'];
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_publication WHERE pubname = 'supabase_realtime') THEN
+    CREATE PUBLICATION supabase_realtime;
+  END IF;
+  FOREACH t IN ARRAY tables LOOP
+    BEGIN
+      EXECUTE format('ALTER PUBLICATION supabase_realtime ADD TABLE public.%I', t);
+    EXCEPTION
+      WHEN duplicate_object THEN NULL;
+      WHEN undefined_table THEN NULL;
+    END;
+  END LOOP;
+END $$;
+`;
+
+export const copyCbtSql = async (): Promise<boolean> => {
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(SUPABASE_CBT_SQL);
+      return true;
+    }
+    const textArea = document.createElement('textarea');
+    textArea.value = SUPABASE_CBT_SQL;
+    textArea.style.position = 'fixed';
+    textArea.style.left = '-999999px';
+    textArea.style.top = '-999999px';
+    document.body.appendChild(textArea);
+    textArea.focus();
+    textArea.select();
+    const successful = document.execCommand('copy');
+    document.body.removeChild(textArea);
+    return successful;
+  } catch (err) {
+    console.error('Failed to copy CBT SQL to clipboard:', err);
+    return false;
+  }
+};
+
+export const downloadCbtSql = (): void => {
+  triggerDownload(
+    'gods_hand_school_cbt_schema.sql',
+    SUPABASE_CBT_SQL,
+    'application/sql;charset=utf-8;'
+  );
+};
+
 
 
 

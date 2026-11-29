@@ -122,6 +122,16 @@ export const Footer: React.FC<FooterProps> = ({ isAdmin = false, onCheckFees, on
               </li>
               <li>
                 <button 
+                  onClick={() => onNavigate?.('cbtExam')} 
+                  className="min-h-[40px] w-full py-1 hover:text-yellow-400 transition-colors flex flex-wrap items-center gap-1.5 group text-left text-emerald-300"
+                >
+                  <span className="text-emerald-400 shrink-0">»</span> 
+                  <span className="group-hover:translate-x-1 transition-transform font-black break-words whitespace-normal">💻 Timed CBT Exams</span>
+                  <span className="px-1.5 py-0.5 bg-emerald-500 text-white text-[9px] font-black rounded uppercase shrink-0">Online Test</span>
+                </button>
+              </li>
+              <li>
+                <button 
                   onClick={() => onNavigate?.('parentAuth')} 
                   className="min-h-[40px] w-full py-1 hover:text-yellow-400 transition-colors flex flex-wrap items-center gap-1.5 group text-left"
                 >

@@ -32,7 +32,9 @@ import {
   CallRecording,
   Assignment,
   AssignmentSubmission,
-  GradingCriterion
+  GradingCriterion,
+  CbtExam,
+  CbtAttempt
 } from './types';
 import { stateService } from './services/stateService';
 import { setupRealtimeSync, fetchSupabaseState, realtimeService, isSupabaseConfigured } from './services/supabaseService';
@@ -59,6 +61,8 @@ import { StudentTimetableCard } from './components/StudentTimetableCard';
 import { StudentAssignmentsViewer } from './components/StudentAssignmentsViewer';
 import { ParentStaffMessaging } from './components/ParentStaffMessaging';
 import { SchoolCommunityHub } from './components/SchoolCommunityHub';
+import { HomeClassTimetableSection } from './components/HomeClassTimetableSection';
+import { StudentCbtPortal } from './components/StudentCbtPortal';
 import { RealtimeSqlViewerModal } from './components/RealtimeSqlViewerModal';
 import { SplashScreen } from './components/SplashScreen';
 import { StudentIDCardModal } from './components/StudentIDCardModal';
@@ -167,7 +171,13 @@ const App: React.FC = () => {
     return sessionStorage.getItem('ghs_secret_staff_unlocked') === 'true';
   });
 
-  const [view, setView] = useState<'home' | 'portal' | 'apply' | 'admin' | 'teacherLogin' | 'teacher' | 'studentAuth' | 'feeChecker' | 'resultChecker' | 'about' | 'parentAuth' | 'parentPortal' | 'studentReceipts' | 'parentStaffChat' | 'communityHub' | 'attendanceScanning'>(
+  const [selectedCbtExamId, setSelectedCbtExamId] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    return new URLSearchParams(window.location.search).get('cbt');
+  });
+  const [selectedCbtGrade, setSelectedCbtGrade] = useState<string | null>(null);
+
+  const [view, setView] = useState<'home' | 'portal' | 'apply' | 'admin' | 'teacherLogin' | 'teacher' | 'studentAuth' | 'feeChecker' | 'resultChecker' | 'about' | 'parentAuth' | 'parentPortal' | 'studentReceipts' | 'parentStaffChat' | 'communityHub' | 'attendanceScanning' | 'cbtExam'>(
     () => {
       // 1. Secret URLs take highest priority
       if (checkSecretPath('toloruniose')) {
@@ -176,11 +186,14 @@ const App: React.FC = () => {
       if (checkSecretPath('jumoke')) {
         return 'teacherLogin';
       }
-      // 2. Explicit ?view= deep-link parameter from permanent domain QR codes / share links
+      // 2. Explicit ?cbt= or ?view= deep-link parameter from share links / QR codes
       if (typeof window !== 'undefined') {
         const sp = new URLSearchParams(window.location.search);
+        if (sp.get('cbt')) {
+          return 'cbtExam';
+        }
         const requestedView = sp.get('view');
-        const allowedParamViews = ['home', 'portal', 'apply', 'studentAuth', 'feeChecker', 'resultChecker', 'about', 'parentAuth', 'parentPortal', 'studentReceipts', 'parentStaffChat', 'communityHub', 'attendanceScanning'];
+        const allowedParamViews = ['home', 'portal', 'apply', 'studentAuth', 'feeChecker', 'resultChecker', 'about', 'parentAuth', 'parentPortal', 'studentReceipts', 'parentStaffChat', 'communityHub', 'attendanceScanning', 'cbtExam'];
         if (requestedView && allowedParamViews.includes(requestedView)) {
           return requestedView as any;
         }
@@ -371,7 +384,9 @@ const App: React.FC = () => {
             bankAccountConfig: dbState.bankAccountConfig || prev.bankAccountConfig,
             resultCheckerFees: (dbState.resultCheckerFees && dbState.resultCheckerFees.length > 0) ? dbState.resultCheckerFees : prev.resultCheckerFees,
             callRecordings: (dbState.callRecordings && dbState.callRecordings.length > 0) ? dbState.callRecordings : prev.callRecordings,
-            gradingCriteria: (dbState.gradingCriteria && dbState.gradingCriteria.length > 0) ? dbState.gradingCriteria : prev.gradingCriteria
+            gradingCriteria: (dbState.gradingCriteria && dbState.gradingCriteria.length > 0) ? dbState.gradingCriteria : prev.gradingCriteria,
+            cbtExams: dbState.cbtExams ? dbState.cbtExams : prev.cbtExams,
+            cbtAttempts: dbState.cbtAttempts ? dbState.cbtAttempts : prev.cbtAttempts
           }));
         }
       });
@@ -1062,6 +1077,45 @@ const App: React.FC = () => {
       return next;
     });
     realtimeService.deleteExamTimetable(examId);
+  };
+
+  const handleSaveCbtExam = async (exam: CbtExam): Promise<{ ok: boolean; error?: string }> => {
+    setState(prev => {
+      const existing = prev.cbtExams || [];
+      const exists = existing.some(e => e.id === exam.id);
+      const updated = exists
+        ? existing.map(e => e.id === exam.id ? exam : e)
+        : [exam, ...existing];
+      const next = { ...prev, cbtExams: updated };
+      stateService.saveState(next);
+      return next;
+    });
+    return await realtimeService.saveCbtExamWithQuestions(exam);
+  };
+
+  const handleDeleteCbtExam = (examId: string) => {
+    setState(prev => {
+      const updatedExams = (prev.cbtExams || []).filter(e => e.id !== examId);
+      const updatedAttempts = (prev.cbtAttempts || []).filter(a => a.examId !== examId);
+      const next = { ...prev, cbtExams: updatedExams, cbtAttempts: updatedAttempts };
+      stateService.saveState(next);
+      return next;
+    });
+    realtimeService.deleteCbtExam(examId);
+  };
+
+  const handleSubmitCbtAttempt = async (attempt: CbtAttempt): Promise<{ ok: boolean; error?: string }> => {
+    setState(prev => {
+      const existing = prev.cbtAttempts || [];
+      const exists = existing.some(a => a.id === attempt.id);
+      const updated = exists
+        ? existing.map(a => a.id === attempt.id ? attempt : a)
+        : [attempt, ...existing];
+      const next = { ...prev, cbtAttempts: updated };
+      stateService.saveState(next);
+      return next;
+    });
+    return await realtimeService.submitCbtAttempt(attempt);
   };
 
   const toggleStudentEntry = (studentId: string, allowed: boolean) => {
@@ -1969,17 +2023,30 @@ const App: React.FC = () => {
         ) : (
           <>
             {view === 'home' && (
-          <Hero 
-            announcements={state.announcements} 
-            calendar={state.academicCalendar}
-            onApply={() => handleNav('apply')}
-            onAbout={() => handleNav('about')}
-            onCheckFees={() => handleNav('feeChecker')}
-            onParentPortal={() => handleNav(role === UserRole.PARENT ? 'parentPortal' : 'parentAuth')}
-            onOpenDownloadModal={() => setIsDownloadModalOpen(true)}
-            onOpenSearch={() => setIsSearchOpen(true)}
-            isAppInstalled={isAppInstalled}
-          />
+          <>
+            <Hero 
+              announcements={state.announcements} 
+              calendar={state.academicCalendar}
+              onApply={() => handleNav('apply')}
+              onAbout={() => handleNav('about')}
+              onCheckFees={() => handleNav('feeChecker')}
+              onParentPortal={() => handleNav(role === UserRole.PARENT ? 'parentPortal' : 'parentAuth')}
+              onOpenDownloadModal={() => setIsDownloadModalOpen(true)}
+              onOpenSearch={() => setIsSearchOpen(true)}
+              isAppInstalled={isAppInstalled}
+            />
+            <HomeClassTimetableSection
+              timetables={state.timetables || []}
+              examTimetables={state.examTimetables || []}
+              activeTerm={state.activeTerm || 'First Term'}
+              onOpenCbtPortal={(grade) => {
+                setSelectedCbtExamId(null);
+                setSelectedCbtGrade(grade || null);
+                setView('cbtExam');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+            />
+          </>
         )}
 
         {view === 'parentAuth' && (
@@ -2198,6 +2265,19 @@ const App: React.FC = () => {
                     >
                       <span className="block text-2xl sm:text-3xl mb-1.5 text-yellow-400 group-hover:scale-110 transition-transform">📚</span>
                       <span className="font-black uppercase text-[11px] tracking-wider break-words whitespace-normal">Subjects</span>
+                    </button>
+
+                    <button 
+                      onClick={() => {
+                        setSelectedCbtExamId(null);
+                        setSelectedCbtGrade(currentStudentObj.grade);
+                        setView('cbtExam');
+                        window.scrollTo({ top: 0, behavior: 'smooth' });
+                      }}
+                      className="min-h-[44px] p-4 sm:p-5 bg-emerald-600 text-white rounded-2xl sm:rounded-[2rem] hover:bg-emerald-700 transition-all flex flex-col items-center justify-center group shadow-xl hover:-translate-y-1 border-2 border-yellow-400/50"
+                    >
+                      <span className="block text-2xl sm:text-3xl mb-1.5 group-hover:scale-110 transition-transform">💻</span>
+                      <span className="font-black uppercase text-[11px] tracking-wider break-words whitespace-normal">Timed CBT Exam</span>
                     </button>
 
                     <button 
@@ -2881,6 +2961,16 @@ const App: React.FC = () => {
                 examTimetables={state.examTimetables || []}
                 onSaveExamTimetable={handleSaveExamTimetable}
                 onDeleteExamTimetable={handleDeleteExamTimetable}
+                cbtExams={state.cbtExams || []}
+                cbtAttempts={state.cbtAttempts || []}
+                onSaveCbtExam={handleSaveCbtExam}
+                onDeleteCbtExam={handleDeleteCbtExam}
+                onLaunchCbtExam={(examId) => {
+                  setSelectedCbtExamId(examId);
+                  setSelectedCbtGrade(null);
+                  setView('cbtExam');
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
               />
               </div>
             </div>
@@ -2949,6 +3039,16 @@ const App: React.FC = () => {
                 examTimetables={state.examTimetables || []}
                 onSaveExamTimetable={handleSaveExamTimetable}
                 onDeleteExamTimetable={handleDeleteExamTimetable}
+                cbtExams={state.cbtExams || []}
+                cbtAttempts={state.cbtAttempts || []}
+                onSaveCbtExam={handleSaveCbtExam}
+                onDeleteCbtExam={handleDeleteCbtExam}
+                onLaunchCbtExam={(examId) => {
+                  setSelectedCbtExamId(examId);
+                  setSelectedCbtGrade(null);
+                  setView('cbtExam');
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
                 onExitDelegation={() => {
                   setView('teacher');
                   window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -3050,6 +3150,16 @@ const App: React.FC = () => {
                 examTimetables={state.examTimetables || []}
                 onSaveExamTimetable={handleSaveExamTimetable}
                 onDeleteExamTimetable={handleDeleteExamTimetable}
+                cbtExams={state.cbtExams || []}
+                cbtAttempts={state.cbtAttempts || []}
+                onSaveCbtExam={handleSaveCbtExam}
+                onDeleteCbtExam={handleDeleteCbtExam}
+                onLaunchCbtExam={(examId) => {
+                  setSelectedCbtExamId(examId);
+                  setSelectedCbtGrade(null);
+                  setView('cbtExam');
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
                 initialTab="attendanceScanning"
               />
               </div>
@@ -3257,6 +3367,27 @@ const App: React.FC = () => {
             </div>
           </div>
         )}
+        {view === 'cbtExam' && (
+          <StudentCbtPortal
+            exams={state.cbtExams || []}
+            initialExamId={selectedCbtExamId}
+            initialGradeFilter={selectedCbtGrade}
+            currentStudent={currentStudentObj || null}
+            onSubmitAttempt={handleSubmitCbtAttempt}
+            onBack={() => {
+              setSelectedCbtExamId(null);
+              if (typeof window !== 'undefined' && window.location.search.includes('cbt=')) {
+                try {
+                  window.history.replaceState(null, '', window.location.pathname);
+                } catch {
+                  // ignore
+                }
+              }
+              setView(role === UserRole.STUDENT ? 'portal' : role === UserRole.ADMIN ? 'admin' : 'home');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          />
+        )}
           </>
         )}
       </main>
@@ -3269,7 +3400,10 @@ const App: React.FC = () => {
         }}
         onOpenSqlModal={role === UserRole.ADMIN ? () => setShowSqlModal(true) : undefined}
         onNavigate={(targetView: string) => {
-          if (['home', 'portal', 'apply', 'admin', 'teacherLogin', 'teacher', 'studentAuth', 'feeChecker', 'parentAuth', 'parentPortal', 'about', 'studentReceipts', 'resultChecker', 'parentStaffChat', 'communityHub'].includes(targetView)) {
+          if (['home', 'portal', 'apply', 'admin', 'teacherLogin', 'teacher', 'studentAuth', 'feeChecker', 'parentAuth', 'parentPortal', 'about', 'studentReceipts', 'resultChecker', 'parentStaffChat', 'communityHub', 'cbtExam'].includes(targetView)) {
+            if (targetView === 'cbtExam') {
+              setSelectedCbtExamId(null);
+            }
             handleNav(targetView as any);
           } else {
             setView('home');

@@ -27,6 +27,27 @@ function sitemapXmlPlugin(): Plugin {
   };
 }
 
+function safeDisabledHmrClientPlugin(): Plugin {
+  return {
+    name: 'safe-disabled-hmr-client',
+    apply: 'serve',
+    enforce: 'post',
+    transform(code, id) {
+      if (id.includes('vite/dist/client/client.mjs')) {
+        let patched = code.replace(
+          'ws.send(JSON.stringify(data));',
+          'if (ws && ws.readyState === 1) { ws.send(JSON.stringify(data)); }'
+        );
+        patched = patched.replace(
+          'const socket = options.createConnection();',
+          'if (typeof WebSocket === "undefined") return; const socket = options.createConnection();'
+        );
+        return { code: patched, map: null };
+      }
+    }
+  };
+}
+
 export default defineConfig(({ mode }) => {
     const env = loadEnv(mode, '.', '');
     return {
@@ -37,6 +58,7 @@ export default defineConfig(({ mode }) => {
       },
       plugins: [
         sitemapXmlPlugin(),
+        safeDisabledHmrClientPlugin(),
         react(),
         VitePWA({
           registerType: 'autoUpdate',

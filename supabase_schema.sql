@@ -488,6 +488,50 @@ CREATE TABLE IF NOT EXISTS public.school_settings (
   updated_by TEXT DEFAULT 'School Administrator'
 );
 
+-- 31. Timed Objective CBT Exams
+CREATE TABLE IF NOT EXISTS public.cbt_exams (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  grade TEXT NOT NULL,
+  duration_minutes INT NOT NULL CHECK (duration_minutes > 0),
+  is_published BOOLEAN DEFAULT TRUE NOT NULL,
+  created_by TEXT DEFAULT 'School Administrator',
+  created_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL,
+  updated_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL
+);
+
+-- 32. Timed Objective CBT Questions (A/B/C/D options + Correct Option)
+CREATE TABLE IF NOT EXISTS public.cbt_questions (
+  id TEXT PRIMARY KEY,
+  exam_id TEXT NOT NULL REFERENCES public.cbt_exams(id) ON DELETE CASCADE,
+  question_text TEXT NOT NULL,
+  option_a TEXT NOT NULL,
+  option_b TEXT NOT NULL,
+  option_c TEXT NOT NULL,
+  option_d TEXT NOT NULL,
+  correct_option TEXT NOT NULL CHECK (correct_option IN ('A', 'B', 'C', 'D')),
+  question_order INT DEFAULT 0 NOT NULL,
+  created_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL
+);
+
+-- 33. Timed Objective CBT Attempts & Student Scores
+CREATE TABLE IF NOT EXISTS public.cbt_attempts (
+  id TEXT PRIMARY KEY,
+  exam_id TEXT NOT NULL REFERENCES public.cbt_exams(id) ON DELETE CASCADE,
+  student_name TEXT NOT NULL,
+  student_id TEXT,
+  grade TEXT,
+  answers JSONB DEFAULT '{}'::jsonb NOT NULL,
+  score INT NOT NULL,
+  total_questions INT NOT NULL,
+  percentage NUMERIC(5, 2) NOT NULL,
+  time_taken_seconds INT DEFAULT 0 NOT NULL,
+  submitted_reason TEXT DEFAULT 'manual' NOT NULL CHECK (submitted_reason IN ('manual', 'timeout')),
+  started_at TIMESTAMPTZ,
+  submitted_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL
+);
+
 -- ==============================================================================
 -- PHASE 3: SAFE COLUMN UPGRADES & CONSTRAINT MIGRATIONS (IDEMPOTENT)
 -- (Ensures scripts succeed when pasted into an already-existing database)
@@ -600,7 +644,7 @@ VALUES
   ('rcf-first-term-2025-2026', 'First Term', '2025/2026 Academic Session', 1000.00, 100000, 'First Term Terminal Report Card Clearance Pass', TRUE, 'School Administrator'),
   ('rcf-second-term-2025-2026', 'Second Term', '2025/2026 Academic Session', 1000.00, 100000, 'Second Term Terminal Report Card Clearance Pass', TRUE, 'School Administrator'),
   ('rcf-third-term-2025-2026', 'Third Term', '2025/2026 Academic Session', 1000.00, 100000, 'Third Term Terminal Report Card Clearance Pass', TRUE, 'School Administrator')
-ON CONFLICT (id) DO NOTHING;
+ON CONFLICT DO NOTHING;
 
 
 -- Add new columns to public.timetables if not present
@@ -644,13 +688,18 @@ CREATE INDEX IF NOT EXISTS idx_teacher_assigned_grades ON public.teacher_account
 CREATE INDEX IF NOT EXISTS idx_teacher_assigned_subjects ON public.teacher_accounts USING GIN(assigned_subjects);
 CREATE INDEX IF NOT EXISTS idx_courses_grade ON public.courses(grade);
 CREATE INDEX IF NOT EXISTS idx_courses_name ON public.courses(name);
+CREATE INDEX IF NOT EXISTS idx_cbt_exams_grade ON public.cbt_exams(grade);
+CREATE INDEX IF NOT EXISTS idx_cbt_questions_exam_id ON public.cbt_questions(exam_id);
+CREATE INDEX IF NOT EXISTS idx_cbt_questions_order ON public.cbt_questions(exam_id, question_order);
+CREATE INDEX IF NOT EXISTS idx_cbt_attempts_exam_id ON public.cbt_attempts(exam_id);
+CREATE INDEX IF NOT EXISTS idx_cbt_attempts_submitted ON public.cbt_attempts(submitted_at DESC);
 
 -- Deduplicate any existing duplicate courses per class before unique index
 DELETE FROM public.courses a
 USING public.courses b
 WHERE a.ctid < b.ctid
-  AND lower(trim(regexp_replace(a.name, '\s+', ' ', 'g'))) = lower(trim(regexp_replace(b.name, '\s+', ' ', 'g')))
-  AND lower(trim(regexp_replace(a.grade, '\s+', ' ', 'g'))) = lower(trim(regexp_replace(b.grade, '\s+', ' ', 'g')));
+  AND lower(trim(a.name)) = lower(trim(b.name))
+  AND lower(trim(a.grade)) = lower(trim(b.grade));
 
 CREATE UNIQUE INDEX IF NOT EXISTS uq_courses_name_grade
   ON public.courses (lower(trim(name)), lower(trim(grade)));
@@ -1674,6 +1723,40 @@ CREATE POLICY "Admins can update school settings"
   USING (true)
   WITH CHECK (true);
 
+-- 31. CBT Exams, Questions, and Attempts Policies
+ALTER TABLE public.cbt_exams ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Anyone can read cbt exams" ON public.cbt_exams;
+CREATE POLICY "Anyone can read cbt exams"
+  ON public.cbt_exams FOR SELECT
+  USING (true);
+DROP POLICY IF EXISTS "Admins and staff can manage cbt exams" ON public.cbt_exams;
+CREATE POLICY "Admins and staff can manage cbt exams"
+  ON public.cbt_exams FOR ALL
+  USING (true)
+  WITH CHECK (true);
+
+ALTER TABLE public.cbt_questions ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Anyone can read cbt questions" ON public.cbt_questions;
+CREATE POLICY "Anyone can read cbt questions"
+  ON public.cbt_questions FOR SELECT
+  USING (true);
+DROP POLICY IF EXISTS "Admins and staff can manage cbt questions" ON public.cbt_questions;
+CREATE POLICY "Admins and staff can manage cbt questions"
+  ON public.cbt_questions FOR ALL
+  USING (true)
+  WITH CHECK (true);
+
+ALTER TABLE public.cbt_attempts ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Anyone can read cbt attempts" ON public.cbt_attempts;
+CREATE POLICY "Anyone can read cbt attempts"
+  ON public.cbt_attempts FOR SELECT
+  USING (true);
+DROP POLICY IF EXISTS "Students can submit and admins can manage cbt attempts" ON public.cbt_attempts;
+CREATE POLICY "Students can submit and admins can manage cbt attempts"
+  ON public.cbt_attempts FOR ALL
+  USING (true)
+  WITH CHECK (true);
+
 -- ==============================================================================
 -- PHASE 7: SUPABASE REALTIME CONFIGURATION (ALL 30+ TABLES)
 -- ==============================================================================
@@ -1708,6 +1791,9 @@ ALTER TABLE public.assignment_submissions REPLICA IDENTITY FULL;
 ALTER TABLE public.result_checker_fees REPLICA IDENTITY FULL;
 ALTER TABLE public.grading_criteria REPLICA IDENTITY FULL;
 ALTER TABLE public.school_settings REPLICA IDENTITY FULL;
+ALTER TABLE public.cbt_exams REPLICA IDENTITY FULL;
+ALTER TABLE public.cbt_questions REPLICA IDENTITY FULL;
+ALTER TABLE public.cbt_attempts REPLICA IDENTITY FULL;
 
 DO $$
 DECLARE
@@ -1743,7 +1829,10 @@ DECLARE
     'assignment_submissions',
     'result_checker_fees',
     'grading_criteria',
-    'school_settings'
+    'school_settings',
+    'cbt_exams',
+    'cbt_questions',
+    'cbt_attempts'
   ];
 BEGIN
   -- 1. Ensure supabase_realtime publication exists
@@ -1861,26 +1950,26 @@ VALUES
   ('STU-2', 'Grace Adebayo', 'JSS 2', 'grace@Godshand.sch.ng', 'student123', TRUE, 'First Term', 2021),
   ('STU-3', 'Boluwatife Adeleke', 'Primary 1', 'bolu.adeleke@Godshand.sch.ng', 'student123', TRUE, 'First Term', 2024),
   ('STU-4', 'Zainab Danjuma', 'SS 1 (Science)', 'zainab.d@Godshand.sch.ng', 'student123', TRUE, 'First Term', 2023)
-ON CONFLICT (id) DO NOTHING;
+ON CONFLICT DO NOTHING;
 
 -- 4. Initial Registered Parent Account
 INSERT INTO public.parents (id, full_name, email, phone, password_hash, relationship, address)
 VALUES
   ('PAR-1', 'Mrs. Folashade Adebayo', 'parent@Godshand.sch.ng', '08034567890', 'parent123', 'Mother', 'Oluwatedo Area, Wire & Cable, Apata, Ibadan')
-ON CONFLICT (id) DO NOTHING;
+ON CONFLICT DO NOTHING;
 
 -- 5. Link Children to Parent Account
 INSERT INTO public.parent_student_links (parent_id, student_id, linked_by, is_active)
 VALUES
   ('PAR-1', 'STU-1', 'admin', TRUE),
   ('PAR-1', 'STU-2', 'admin', TRUE)
-ON CONFLICT (parent_id, student_id) DO NOTHING;
+ON CONFLICT DO NOTHING;
 
 -- 6. Initial Staff Account
 INSERT INTO public.teacher_accounts (id, username, password_hash, assigned_grades, allowed_pages)
 VALUES
   ('TCH-1', 'staff', 'staff123', ARRAY['Primary 1', 'Primary 2', 'Primary 3', 'Primary 4', 'Primary 5', 'Primary 6'], ARRAY['overview', 'parentMessages', 'attendanceScanning', 'attendance', 'students', 'timetable', 'termStats', 'grading', 'courses'])
-ON CONFLICT (username) DO NOTHING;
+ON CONFLICT DO NOTHING;
 
 -- 7. Sample Initial Course Curriculum
 INSERT INTO public.courses (id, name, grade, description)
@@ -1890,14 +1979,14 @@ VALUES
   ('c3', 'Basic Science', 'Primary 1', 'Introductory environmental and natural science.'),
   ('c4', 'Mathematics', 'Primary 4', 'Fractions, decimals, word problems, and geometry.'),
   ('c5', 'English Language', 'Primary 4', 'Comprehension, essays, and advanced parts of speech.')
-ON CONFLICT (id) DO NOTHING;
+ON CONFLICT DO NOTHING;
 
 -- 8. Sample Bulletins / Announcements
 INSERT INTO public.announcements (id, title, content, date)
 VALUES
   ('ann-1', 'Welcome to the New Academic Session', 'We warmly welcome all new and returning pupils to God''s Hand International Model School. Let us have a fruitful and faith-filled term!', '9/1/2026'),
   ('ann-2', 'Tuition Fee Payment Reminder', 'Parents are kindly requested to settle first term fees on or before resumption to enable seamless access and gate clearance for their children.', '9/5/2026')
-ON CONFLICT (id) DO NOTHING;
+ON CONFLICT DO NOTHING;
 
 -- 9. Sample Initial Fee Payment
 INSERT INTO public.fee_payments (
@@ -1910,7 +1999,7 @@ VALUES (
   'First Bank of Nigeria', 'Mrs. Folashade Adebayo', 'FBN-TRX-893201',
   'First term 1st installment for Samuel Adebayo', 'School Bursar'
 )
-ON CONFLICT (id) DO NOTHING;
+ON CONFLICT DO NOTHING;
 
 -- 10. Sample Student Academic Results
 INSERT INTO public.student_results (
@@ -1919,7 +2008,7 @@ INSERT INTO public.student_results (
 VALUES
   ('res-1', 'STU-1', 'Samuel Adebayo', 'Primary 4', 'Mathematics', 92, 36, 56, 'First Term', 'Mr. David Adeleke', '9/10/2026', TRUE),
   ('res-2', 'STU-1', 'Samuel Adebayo', 'Primary 4', 'English Language', 88, 34, 54, 'First Term', 'Mrs. Funke Olatunji', '9/10/2026', TRUE)
-ON CONFLICT (id) DO NOTHING;
+ON CONFLICT DO NOTHING;
 
 -- 11. Initial User Pages Access Record
 INSERT INTO public.user_pages_access (id, all_pages_closed, global_closed_message, pages)
@@ -1940,7 +2029,7 @@ VALUES
   ('study', 'students-study-circle', 'Pupil study group, homework questions and academic quizzes', '📚', 'Continuous Learning'),
   ('staff', 'staff-briefing-room', 'Teachers and admin lesson preparations and academic sync', '👔', 'Staff Faculty Only'),
   ('sports', 'clubs-sports-faith', 'Inter-house sports, debating society, choir and fellowships', '🏆', 'Co-Curricular Activities')
-ON CONFLICT (id) DO NOTHING;
+ON CONFLICT DO NOTHING;
 
 -- 13. Sample Parent-Staff Direct Message
 INSERT INTO public.parent_staff_messages (
@@ -1950,7 +2039,7 @@ INSERT INTO public.parent_staff_messages (
 VALUES
   ('PSM-1', 'PAR-1', 'Mrs. Folashade Adebayo', 'parent@Godshand.sch.ng', 'staff', 'Mr. David Adeleke', 'STU-1', 'Samuel Adebayo', 'Primary 4', 'Academic Progress & Homework Inquiry', 'Good morning Mr. Adeleke, please I would like to confirm Samuel''s homework submission for Mathematics yesterday.', 'parent', 'inquiry', TRUE),
   ('PSM-2', 'PAR-1', 'Mrs. Folashade Adebayo', 'parent@Godshand.sch.ng', 'staff', 'Mr. David Adeleke', 'STU-1', 'Samuel Adebayo', 'Primary 4', 'Academic Progress & Homework Inquiry', 'Good afternoon Mrs. Adebayo! Yes, Samuel submitted his arithmetic exercises on time and scored 95%. He is doing exceptionally well in class.', 'teacher', 'normal', TRUE)
-ON CONFLICT (id) DO NOTHING;
+ON CONFLICT DO NOTHING;
 
 -- 14. Sample Virtual Meeting
 INSERT INTO public.meetings (
@@ -1958,7 +2047,7 @@ INSERT INTO public.meetings (
 )
 VALUES
   ('MTG-1', 'Termly General PTA Virtual Assembly & Orientation', 'GHS-PTA-2026', 'Proprietor & Head of School', 'ADMIN', 'Review of academic calendar, terminal results release, and student gate security protocol.', 'Saturday 10:00 AM', 'active', 14, 'https://Godshand.sch.ng/meet/GHS-PTA-2026')
-ON CONFLICT (id) DO NOTHING;
+ON CONFLICT DO NOTHING;
 
 -- 15. Default School Bank Account Configuration
 INSERT INTO public.school_bank_account_config (

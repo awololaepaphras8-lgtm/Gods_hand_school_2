@@ -1,6 +1,6 @@
 
 import React, { useState, useEffect } from 'react';
-import { FeeStructure, StudentApplication, Announcement, TeacherAccount, TeacherAssignmentRole, StudentResult, Course, GradeLevel, AttendanceRecord, StudentAccount, FeePayment, StaffPagePermission, ALL_STAFF_PAGES, AppState, ParentAccount, ResultPublishRequest, TimedStaffDelegation, AdminSectionKey, UserPagesAccessState, Assignment, ExamTimetable } from '../types';
+import { FeeStructure, StudentApplication, Announcement, TeacherAccount, TeacherAssignmentRole, StudentResult, Course, GradeLevel, AttendanceRecord, StudentAccount, FeePayment, StaffPagePermission, ALL_STAFF_PAGES, AppState, ParentAccount, ResultPublishRequest, TimedStaffDelegation, AdminSectionKey, UserPagesAccessState, Assignment, ExamTimetable, CbtExam, CbtAttempt } from '../types';
 import { AdminAssignmentsManager } from './AdminAssignmentsManager';
 import { GRADE_GROUPS, GRADE_ORDER, STANDARD_SUBJECTS, SSS_BASE_CLASSES, SSS_STREAMS, SssStream } from '../constants';
 import { PaymentReviewDashboard } from './PaymentReviewDashboard';
@@ -46,6 +46,7 @@ import { StudentIDCardModal } from './StudentIDCardModal';
 import { normalizeCourseName } from '../utils/courseUtils';
 import { AdminDirectGradeEntry } from './AdminDirectGradeEntry';
 import { AdminExamTimetableSpreadsheet } from './AdminExamTimetableSpreadsheet';
+import { AdminCbtManager } from './AdminCbtManager';
 
 interface AdminPanelProps {
   fees: FeeStructure;
@@ -120,6 +121,11 @@ interface AdminPanelProps {
   examTimetables?: ExamTimetable[];
   onSaveExamTimetable?: (timetable: ExamTimetable) => void;
   onDeleteExamTimetable?: (id: string) => void;
+  cbtExams?: CbtExam[];
+  cbtAttempts?: CbtAttempt[];
+  onSaveCbtExam?: (exam: CbtExam) => Promise<{ ok: boolean; error?: string }> | void;
+  onDeleteCbtExam?: (examId: string) => void;
+  onLaunchCbtExam?: (examId: string) => void;
   initialTab?: string;
 }
 
@@ -190,6 +196,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   examTimetables = [],
   onSaveExamTimetable,
   onDeleteExamTimetable,
+  cbtExams = [],
+  cbtAttempts = [],
+  onSaveCbtExam,
+  onDeleteCbtExam,
+  onLaunchCbtExam,
   initialTab
 }) => {
   // Admin Provisioning State
@@ -322,7 +333,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [inputBalanceValue, setInputBalanceValue] = useState<string>('');
   const [balanceSaveSuccessId, setBalanceSaveSuccessId] = useState<string | null>(null);
   const [selectedStudentForIDCard, setSelectedStudentForIDCard] = useState<StudentAccount | null>(null);
-  const [activeTab, setActiveTab] = useState<'attendance' | 'attendanceScanning' | 'academicTrends' | 'payments' | 'resultPublish' | 'directGrading' | 'fees' | 'bankAccount' | 'applications' | 'teachers' | 'courses' | 'calendar' | 'examTimetable' | 'announcements' | 'access' | 'parents' | 'export' | 'delegations' | 'pageAccess' | 'assignments' | 'gradingCriteria'>((initialTab as any) || 'attendance');
+  const [activeTab, setActiveTab] = useState<'attendance' | 'attendanceScanning' | 'academicTrends' | 'payments' | 'resultPublish' | 'directGrading' | 'fees' | 'bankAccount' | 'applications' | 'teachers' | 'courses' | 'calendar' | 'examTimetable' | 'cbt' | 'announcements' | 'access' | 'parents' | 'export' | 'delegations' | 'pageAccess' | 'assignments' | 'gradingCriteria'>((initialTab as any) || 'attendance');
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState<boolean>(false);
   const [rejectModalRequestId, setRejectModalRequestId] = useState<string | null>(null);
   const [rejectFeedbackText, setRejectFeedbackText] = useState<string>('');
@@ -713,6 +724,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     { id: 'assignments', label: '📝 Assignments & Homework (Basic 5 - SS 3)', adminKey: 'courses' },
     { id: 'calendar', label: 'Calendar', adminKey: 'calendar' },
     { id: 'examTimetable', label: '🗓️ Exam Timetable (Spreadsheet)', adminKey: 'examTimetable' },
+    { id: 'cbt', label: `💻 Online CBT Exams (${cbtExams.length})`, adminKey: 'cbt' },
     { id: 'announcements', label: 'Bulletins', adminKey: 'announcements' },
     { id: 'access', label: 'Students & Pupils Access', adminKey: 'applications' },
     { id: 'pageAccess', label: '🔒 User Pages Access Control', adminKey: 'applications' },
@@ -4461,6 +4473,25 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             adminName={activeStaffName || 'School Administrator'}
             onSaveExamTimetable={(tt) => onSaveExamTimetable?.(tt)}
             onDeleteExamTimetable={onDeleteExamTimetable}
+          />
+        )}
+
+        {activeTab === 'cbt' && (
+          <AdminCbtManager
+            exams={cbtExams}
+            attempts={cbtAttempts}
+            adminName={activeStaffName || 'School Administrator'}
+            onSaveExam={async (exam): Promise<{ ok: boolean; error?: string }> => {
+              if (onSaveCbtExam) {
+                const res = await onSaveCbtExam(exam);
+                if (res && typeof res === 'object' && 'ok' in res) {
+                  return res;
+                }
+              }
+              return { ok: true };
+            }}
+            onDeleteExam={(examId) => onDeleteCbtExam?.(examId)}
+            onLaunchExam={(examId) => onLaunchCbtExam?.(examId)}
           />
         )}
         </div>

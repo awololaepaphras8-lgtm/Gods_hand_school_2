@@ -7,7 +7,7 @@ import { QuickQrHubModal } from './QuickQrHubModal';
 interface HeaderProps {
   role: UserRole;
   setRole: (role: UserRole) => void;
-  setView: (view: 'home' | 'portal' | 'apply' | 'admin' | 'teacherLogin' | 'teacher' | 'studentAuth' | 'feeChecker' | 'resultChecker' | 'about' | 'parentAuth' | 'parentPortal' | 'studentReceipts' | 'parentStaffChat' | 'communityHub' | 'attendanceScanning') => void;
+  setView: (view: 'home' | 'portal' | 'apply' | 'admin' | 'teacherLogin' | 'teacher' | 'studentAuth' | 'feeChecker' | 'resultChecker' | 'about' | 'parentAuth' | 'parentPortal' | 'studentReceipts' | 'parentStaffChat' | 'communityHub' | 'attendanceScanning' | 'cbtExam') => void;
   activeView: string;
   onOpenDownloadModal?: () => void;
   isAppInstalled?: boolean;
@@ -103,6 +103,7 @@ export const Header: React.FC<HeaderProps> = ({
 
   const menuItems = [
     { label: 'School Home', view: 'home', icon: '🏠' },
+    { label: 'Timed CBT Exams (Online Test)', view: 'cbtExam', icon: '💻' },
     ...((role === UserRole.ADMIN || role === UserRole.TEACHER) ? [
       { label: 'Attendance Camera Scanning', view: 'attendanceScanning', icon: '📷' },
     ] : []),

@@ -26,7 +26,11 @@ import {
   Assignment,
   AssignmentSubmission,
   ResultCheckerFeeRecord,
-  GradingCriterion
+  GradingCriterion,
+  CbtExam,
+  CbtQuestion,
+  CbtAttempt,
+  CbtOptionKey
 } from '../types';
 import { INITIAL_STUDENT_HASH, INITIAL_PARENT_HASH, INITIAL_STAFF_HASH } from '../utils/authSecurity';
 import { hydrateAdminSecurityKeyHash } from '../utils/adminSecurity';
@@ -172,7 +176,10 @@ export const fetchSupabaseState = async (): Promise<Partial<AppState> | null> =>
       resultCheckerFeesRes,
       callRecordingsRes,
       gradingCriteriaRes,
-      schoolSettingsRes
+      schoolSettingsRes,
+      cbtExamsRes,
+      cbtQuestionsRes,
+      cbtAttemptsRes
     ] = await Promise.all([
       supabase.from('students').select('*'),
       supabase.from('parents').select('*'),
@@ -201,7 +208,10 @@ export const fetchSupabaseState = async (): Promise<Partial<AppState> | null> =>
       supabase.from('result_checker_fees').select('*').order('created_at', { ascending: true }),
       supabase.from('call_recordings').select('*').order('created_at', { ascending: false }),
       supabase.from('grading_criteria').select('*').order('sort_order', { ascending: true }),
-      supabase.from('school_settings').select('*').eq('id', 1).maybeSingle()
+      supabase.from('school_settings').select('*').eq('id', 1).maybeSingle(),
+      supabase.from('cbt_exams').select('*').order('created_at', { ascending: false }),
+      supabase.from('cbt_questions').select('*').order('question_order', { ascending: true }),
+      supabase.from('cbt_attempts').select('*').order('submitted_at', { ascending: false })
     ]);
 
     const partial: Partial<AppState> = {
@@ -226,7 +236,9 @@ export const fetchSupabaseState = async (): Promise<Partial<AppState> | null> =>
       adminEvents: [],
       callRecordings: [],
       assignments: [],
-      assignmentSubmissions: []
+      assignmentSubmissions: [],
+      cbtExams: [],
+      cbtAttempts: []
     };
 
     // 1. Students
@@ -697,6 +709,56 @@ export const fetchSupabaseState = async (): Promise<Partial<AppState> | null> =>
       if (ss.admin_security_hash) {
         hydrateAdminSecurityKeyHash(ss.admin_security_hash);
       }
+    }
+
+    // 28. Timed Objective CBT Exams & Questions
+    if (cbtExamsRes && cbtExamsRes.data) {
+      const allQuestions = (cbtQuestionsRes?.data || []).map((q: any): CbtQuestion => ({
+        id: q.id,
+        examId: q.exam_id,
+        questionText: q.question_text,
+        optionA: q.option_a,
+        optionB: q.option_b,
+        optionC: q.option_c,
+        optionD: q.option_d,
+        correctOption: (q.correct_option || 'A').toUpperCase() as CbtOptionKey,
+        questionOrder: Number(q.question_order || 0),
+        createdAt: q.created_at
+      }));
+
+      partial.cbtExams = cbtExamsRes.data.map((ex: any): CbtExam => ({
+        id: ex.id,
+        title: ex.title,
+        subject: ex.subject,
+        grade: ex.grade,
+        durationMinutes: Number(ex.duration_minutes || 30),
+        isPublished: ex.is_published ?? true,
+        createdBy: ex.created_by || 'School Administrator',
+        createdAt: ex.created_at || new Date().toISOString(),
+        updatedAt: ex.updated_at,
+        questions: allQuestions
+          .filter(q => q.examId === ex.id)
+          .sort((a, b) => a.questionOrder - b.questionOrder)
+      }));
+    }
+
+    // 29. CBT Student Attempts & Scores
+    if (cbtAttemptsRes && cbtAttemptsRes.data) {
+      partial.cbtAttempts = cbtAttemptsRes.data.map((at: any): CbtAttempt => ({
+        id: at.id,
+        examId: at.exam_id,
+        studentName: at.student_name,
+        studentId: at.student_id || undefined,
+        grade: at.grade || undefined,
+        answers: at.answers || {},
+        score: Number(at.score || 0),
+        totalQuestions: Number(at.total_questions || 0),
+        percentage: Number(at.percentage || 0),
+        timeTakenSeconds: Number(at.time_taken_seconds || 0),
+        submittedReason: at.submitted_reason === 'timeout' ? 'timeout' : 'manual',
+        startedAt: at.started_at || undefined,
+        submittedAt: at.submitted_at || new Date().toISOString()
+      }));
     }
 
     return partial;
@@ -1238,6 +1300,46 @@ export const setupRealtimeSync = (
       case 'CALL_SIGNAL_RECEIVED':
         if (data && data.callId) {
           emitCallSignal(data as CallSignalPayload);
+        }
+        break;
+
+      case 'CBT_EXAM_SAVED':
+        if (data && data.id) {
+          onStateUpdate(prev => {
+            const list = prev.cbtExams || [];
+            const exists = list.some(ex => ex.id === data.id);
+            return {
+              ...prev,
+              cbtExams: exists
+                ? list.map(ex => ex.id === data.id ? data : ex)
+                : [data, ...list]
+            };
+          });
+        }
+        break;
+
+      case 'CBT_EXAM_DELETED':
+        if (data && data.examId) {
+          onStateUpdate(prev => ({
+            ...prev,
+            cbtExams: (prev.cbtExams || []).filter(ex => ex.id !== data.examId),
+            cbtAttempts: (prev.cbtAttempts || []).filter(at => at.examId !== data.examId)
+          }));
+        }
+        break;
+
+      case 'CBT_ATTEMPT_SUBMITTED':
+        if (data && data.id) {
+          onStateUpdate(prev => {
+            const list = prev.cbtAttempts || [];
+            const exists = list.some(at => at.id === data.id);
+            return {
+              ...prev,
+              cbtAttempts: exists
+                ? list.map(at => at.id === data.id ? data : at)
+                : [data, ...list]
+            };
+          });
         }
         break;
 
@@ -2130,6 +2232,111 @@ export const setupRealtimeSync = (
                 type: newRecord.type,
                 payload: newRecord.signal_data
               });
+            }
+            break;
+
+          case 'cbt_exams':
+            if (eventType === 'INSERT' || eventType === 'UPDATE') {
+              onStateUpdate(prev => {
+                const list = prev.cbtExams || [];
+                const existing = list.find(e => e.id === newRecord.id);
+                const mappedExam: CbtExam = {
+                  id: newRecord.id,
+                  title: newRecord.title,
+                  subject: newRecord.subject,
+                  grade: newRecord.grade,
+                  durationMinutes: Number(newRecord.duration_minutes || 30),
+                  isPublished: newRecord.is_published ?? true,
+                  createdBy: newRecord.created_by || 'School Administrator',
+                  createdAt: newRecord.created_at || new Date().toISOString(),
+                  updatedAt: newRecord.updated_at,
+                  questions: existing?.questions || []
+                };
+                return {
+                  ...prev,
+                  cbtExams: existing
+                    ? list.map(e => e.id === mappedExam.id ? mappedExam : e)
+                    : [mappedExam, ...list]
+                };
+              });
+            } else if (eventType === 'DELETE' && oldRecord.id) {
+              onStateUpdate(prev => ({
+                ...prev,
+                cbtExams: (prev.cbtExams || []).filter(e => e.id !== oldRecord.id),
+                cbtAttempts: (prev.cbtAttempts || []).filter(a => a.examId !== oldRecord.id)
+              }));
+            }
+            break;
+
+          case 'cbt_questions':
+            if (eventType === 'INSERT' || eventType === 'UPDATE') {
+              const mappedQ: CbtQuestion = {
+                id: newRecord.id,
+                examId: newRecord.exam_id,
+                questionText: newRecord.question_text,
+                optionA: newRecord.option_a,
+                optionB: newRecord.option_b,
+                optionC: newRecord.option_c,
+                optionD: newRecord.option_d,
+                correctOption: (newRecord.correct_option || 'A').toUpperCase() as CbtOptionKey,
+                questionOrder: Number(newRecord.question_order || 0),
+                createdAt: newRecord.created_at
+              };
+              onStateUpdate(prev => ({
+                ...prev,
+                cbtExams: (prev.cbtExams || []).map(ex => {
+                  if (ex.id !== mappedQ.examId) return ex;
+                  const exists = ex.questions.some(q => q.id === mappedQ.id);
+                  const nextQuestions = exists
+                    ? ex.questions.map(q => q.id === mappedQ.id ? mappedQ : q)
+                    : [...ex.questions, mappedQ];
+                  nextQuestions.sort((a, b) => a.questionOrder - b.questionOrder);
+                  return { ...ex, questions: nextQuestions };
+                })
+              }));
+            } else if (eventType === 'DELETE' && oldRecord.id) {
+              onStateUpdate(prev => ({
+                ...prev,
+                cbtExams: (prev.cbtExams || []).map(ex => ({
+                  ...ex,
+                  questions: ex.questions.filter(q => q.id !== oldRecord.id)
+                }))
+              }));
+            }
+            break;
+
+          case 'cbt_attempts':
+            if (eventType === 'INSERT' || eventType === 'UPDATE') {
+              const mappedAttempt: CbtAttempt = {
+                id: newRecord.id,
+                examId: newRecord.exam_id,
+                studentName: newRecord.student_name,
+                studentId: newRecord.student_id || undefined,
+                grade: newRecord.grade || undefined,
+                answers: newRecord.answers || {},
+                score: Number(newRecord.score || 0),
+                totalQuestions: Number(newRecord.total_questions || 0),
+                percentage: Number(newRecord.percentage || 0),
+                timeTakenSeconds: Number(newRecord.time_taken_seconds || 0),
+                submittedReason: newRecord.submitted_reason === 'timeout' ? 'timeout' : 'manual',
+                startedAt: newRecord.started_at || undefined,
+                submittedAt: newRecord.submitted_at || new Date().toISOString()
+              };
+              onStateUpdate(prev => {
+                const list = prev.cbtAttempts || [];
+                const exists = list.some(a => a.id === mappedAttempt.id);
+                return {
+                  ...prev,
+                  cbtAttempts: exists
+                    ? list.map(a => a.id === mappedAttempt.id ? mappedAttempt : a)
+                    : [mappedAttempt, ...list]
+                };
+              });
+            } else if (eventType === 'DELETE' && oldRecord.id) {
+              onStateUpdate(prev => ({
+                ...prev,
+                cbtAttempts: (prev.cbtAttempts || []).filter(a => a.id !== oldRecord.id)
+              }));
             }
             break;
 
@@ -3508,6 +3715,122 @@ export const realtimeService = {
       } catch (err) {
         console.error('Supabase submitAssignment failed:', err);
       }
+    }
+  },
+
+  // Save or update a Timed Objective CBT Exam + all of its objective questions
+  saveCbtExamWithQuestions: async (exam: CbtExam): Promise<{ ok: boolean; error?: string }> => {
+    broadcastLocalChange({ type: 'CBT_EXAM_SAVED', data: exam });
+
+    if (!supabase) {
+      return { ok: true };
+    }
+
+    try {
+      const now = new Date().toISOString();
+      const { error: examError } = await supabase.from('cbt_exams').upsert({
+        id: exam.id,
+        title: exam.title,
+        subject: exam.subject,
+        grade: exam.grade,
+        duration_minutes: exam.durationMinutes,
+        is_published: exam.isPublished,
+        created_by: exam.createdBy || 'School Administrator',
+        created_at: exam.createdAt || now,
+        updated_at: exam.updatedAt || now
+      });
+
+      if (examError) {
+        return { ok: false, error: examError.message };
+      }
+
+      // Remove any questions that were deleted during editing before upserting current list
+      const keepIds = exam.questions.map(q => q.id);
+      const { data: existingRows } = await supabase
+        .from('cbt_questions')
+        .select('id')
+        .eq('exam_id', exam.id);
+
+      const idsToDelete = (existingRows || [])
+        .map((r: any) => r.id)
+        .filter((id: string) => !keepIds.includes(id));
+
+      if (idsToDelete.length > 0) {
+        await supabase.from('cbt_questions').delete().in('id', idsToDelete);
+      }
+
+      if (exam.questions.length > 0) {
+        const questionRows = exam.questions.map((q, idx) => ({
+          id: q.id,
+          exam_id: exam.id,
+          question_text: q.questionText,
+          option_a: q.optionA,
+          option_b: q.optionB,
+          option_c: q.optionC,
+          option_d: q.optionD,
+          correct_option: q.correctOption,
+          question_order: q.questionOrder || idx + 1,
+          created_at: q.createdAt || now
+        }));
+
+        const { error: qError } = await supabase.from('cbt_questions').upsert(questionRows);
+        if (qError) {
+          return { ok: false, error: qError.message };
+        }
+      }
+
+      return { ok: true };
+    } catch (err: any) {
+      console.error('Supabase saveCbtExamWithQuestions failed:', err);
+      return { ok: false, error: err?.message || 'Failed to save CBT exam to Supabase' };
+    }
+  },
+
+  // Delete a CBT exam (cascades to questions and attempts)
+  deleteCbtExam: async (examId: string) => {
+    broadcastLocalChange({ type: 'CBT_EXAM_DELETED', data: { examId } });
+
+    if (supabase) {
+      try {
+        await supabase.from('cbt_exams').delete().eq('id', examId);
+      } catch (err) {
+        console.error('Supabase deleteCbtExam failed:', err);
+      }
+    }
+  },
+
+  // Save a student's scored CBT attempt directly to Supabase
+  submitCbtAttempt: async (attempt: CbtAttempt): Promise<{ ok: boolean; error?: string }> => {
+    broadcastLocalChange({ type: 'CBT_ATTEMPT_SUBMITTED', data: attempt });
+
+    if (!supabase) {
+      return { ok: true };
+    }
+
+    try {
+      const { error } = await supabase.from('cbt_attempts').upsert({
+        id: attempt.id,
+        exam_id: attempt.examId,
+        student_name: attempt.studentName,
+        student_id: attempt.studentId || null,
+        grade: attempt.grade || null,
+        answers: attempt.answers || {},
+        score: attempt.score,
+        total_questions: attempt.totalQuestions,
+        percentage: attempt.percentage,
+        time_taken_seconds: attempt.timeTakenSeconds,
+        submitted_reason: attempt.submittedReason,
+        started_at: attempt.startedAt || null,
+        submitted_at: attempt.submittedAt
+      });
+
+      if (error) {
+        return { ok: false, error: error.message };
+      }
+      return { ok: true };
+    } catch (err: any) {
+      console.error('Supabase submitCbtAttempt failed:', err);
+      return { ok: false, error: err?.message || 'Failed to save CBT attempt to Supabase' };
     }
   }
 };

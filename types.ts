@@ -277,6 +277,7 @@ export type AdminSectionKey =
   | 'announcements'
   | 'parents'
   | 'gradingCriteria'
+  | 'cbt'
   | 'export';
 
 export interface GradingCriterion {
@@ -309,6 +310,7 @@ export const ALL_ADMIN_SECTIONS: AdminSectionConfig[] = [
   { id: 'courses', label: 'Curriculum & Subjects', description: 'Manage courses, syllabi and grade duplications', icon: '📚' },
   { id: 'calendar', label: 'Academic Calendar', description: 'Manage term resumption, examinations & vacation dates', icon: '📅' },
   { id: 'examTimetable', label: 'Exam Timetable Spreadsheet', description: 'Build, edit, import and publish exam timetables in spreadsheet format', icon: '🗓️' },
+  { id: 'cbt', label: 'Online CBT Exams', description: 'Create timed objective CBT exams, paste questions, launch links & view scores', icon: '💻' },
   { id: 'announcements', label: 'School Bulletins', description: 'Publish announcements to parents and students', icon: '📢' },
   { id: 'parents', label: 'Parent Accounts & Links', description: 'Link registered parents to pupils and view family hubs', icon: '👨‍👩‍👧‍👦' },
   { id: 'export', label: 'Data Export & Reports', description: 'Generate comprehensive backups, CSVs and student registers', icon: '📊' },
@@ -541,6 +543,50 @@ export interface AssignmentSubmission {
   gradedAt?: string;
 }
 
+export type CbtOptionKey = 'A' | 'B' | 'C' | 'D';
+
+export interface CbtQuestion {
+  id: string;
+  examId: string;
+  questionText: string;
+  optionA: string;
+  optionB: string;
+  optionC: string;
+  optionD: string;
+  correctOption: CbtOptionKey;
+  questionOrder: number;
+  createdAt?: string;
+}
+
+export interface CbtExam {
+  id: string;
+  title: string;
+  subject: string;
+  grade: GradeLevel | string;
+  durationMinutes: number;
+  isPublished: boolean;
+  createdBy?: string;
+  createdAt: string;
+  updatedAt?: string;
+  questions: CbtQuestion[];
+}
+
+export interface CbtAttempt {
+  id: string;
+  examId: string;
+  studentName: string;
+  studentId?: string;
+  grade?: string;
+  answers: Record<string, CbtOptionKey>;
+  score: number;
+  totalQuestions: number;
+  percentage: number;
+  timeTakenSeconds: number;
+  submittedReason: 'manual' | 'timeout';
+  startedAt?: string;
+  submittedAt: string;
+}
+
 export interface AppState {
   fees: FeeStructure;
   announcements: Announcement[];
@@ -570,4 +616,6 @@ export interface AppState {
   assignmentSubmissions?: AssignmentSubmission[];
   gradingCriteria?: GradingCriterion[];
   resultCheckerFees?: ResultCheckerFeeRecord[];
+  cbtExams?: CbtExam[];
+  cbtAttempts?: CbtAttempt[];
 }

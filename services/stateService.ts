@@ -832,7 +832,9 @@ const DEFAULT_STATE: AppState = {
       createdAt: new Date().toISOString()
     }
   ],
-  gradingCriteria: DEFAULT_GRADING_CRITERIA
+  gradingCriteria: DEFAULT_GRADING_CRITERIA,
+  cbtExams: [],
+  cbtAttempts: []
 };
 
 export const stateService = {
@@ -899,6 +901,8 @@ export const stateService = {
           callSessions: parsed.callSessions || [],
           adminEvents: parsed.adminEvents || DEFAULT_STATE.adminEvents,
           resultCheckerFees: (parsed.resultCheckerFees && parsed.resultCheckerFees.length > 0) ? parsed.resultCheckerFees : DEFAULT_STATE.resultCheckerFees,
+          cbtExams: parsed.cbtExams || [],
+          cbtAttempts: parsed.cbtAttempts || [],
           userPagesAccess: {
             ...DEFAULT_STATE.userPagesAccess,
             ...(parsed.userPagesAccess || {}),

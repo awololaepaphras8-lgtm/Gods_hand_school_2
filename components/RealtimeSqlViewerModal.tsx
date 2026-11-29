@@ -18,7 +18,9 @@ import {
   downloadCoursesRealtimeSql,
   SUPABASE_STAFF_ASSIGNMENT_SQL,
   copyStaffAssignmentSql,
-  downloadStaffAssignmentSql
+  downloadStaffAssignmentSql,
+  SUPABASE_CBT_SQL,
+  downloadCbtSql
 } from '../utils/supabaseSqlExport';
 
 interface RealtimeSqlViewerModalProps {
@@ -32,7 +34,7 @@ export const RealtimeSqlViewerModal: React.FC<RealtimeSqlViewerModalProps> = ({
   onClose,
   initialTab
 }) => {
-  const [activeTab, setActiveTab] = useState<'all' | 'staffAssignments' | 'coursesRealtime' | 'assignments' | 'accountCreation' | 'timetableQr' | 'staffAdmin' | 'bankAccount' | 'attendance' | 'videoRecordings' | 'adminRealtime' | 'chatCalls'>((initialTab as any) || 'staffAssignments');
+  const [activeTab, setActiveTab] = useState<'all' | 'cbt' | 'staffAssignments' | 'coursesRealtime' | 'assignments' | 'accountCreation' | 'timetableQr' | 'staffAdmin' | 'bankAccount' | 'attendance' | 'videoRecordings' | 'adminRealtime' | 'chatCalls'>((initialTab as any) || 'cbt');
   const [copySuccess, setCopySuccess] = useState(false);
 
   React.useEffect(() => {
@@ -548,6 +550,7 @@ ON CONFLICT (id) DO NOTHING;
 `;
 
   const activeSqlToDisplay = 
+    activeTab === 'cbt' ? SUPABASE_CBT_SQL :
     activeTab === 'staffAssignments' ? SUPABASE_STAFF_ASSIGNMENT_SQL :
     activeTab === 'coursesRealtime' ? SUPABASE_COURSES_REALTIME_SQL :
     activeTab === 'assignments' ? SUPABASE_ASSIGNMENTS_SQL :
@@ -611,6 +614,18 @@ ON CONFLICT (id) DO NOTHING;
 
         {/* Tab Selection */}
         <div className="flex flex-wrap items-center gap-2 pt-4 pb-3 shrink-0">
+          <button
+            type="button"
+            onClick={() => setActiveTab('cbt')}
+            className={`min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-black uppercase tracking-wider transition-all text-left break-words whitespace-normal ${
+              activeTab === 'cbt'
+                ? 'bg-blue-900 text-yellow-400 shadow-sm'
+                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+            }`}
+          >
+            💻 Timed CBT Exams SQL
+          </button>
+
           <button
             type="button"
             onClick={() => setActiveTab('staffAssignments')}
@@ -792,7 +807,9 @@ ON CONFLICT (id) DO NOTHING;
             <button
               type="button"
               onClick={() => {
-                if (activeTab === 'coursesRealtime') {
+                if (activeTab === 'cbt') {
+                  downloadCbtSql();
+                } else if (activeTab === 'coursesRealtime') {
                   downloadCoursesRealtimeSql();
                 } else if (activeTab === 'assignments') {
                   downloadAssignmentsSql();
