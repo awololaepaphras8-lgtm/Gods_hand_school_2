@@ -1,14 +1,14 @@
 import React, { useState } from 'react';
 import { StudentAccount, FeePayment, GradeLevel } from '../types';
-import { 
-  RESULT_FEE_AMOUNT_NAIRA, 
-  RESULT_FEE_AMOUNT_KOBO, 
+import {
+  RESULT_FEE_AMOUNT_NAIRA,
   getPaystackPublicKey,
   isPaystackLiveConfigured,
   buildResultFeePaymentPayload,
+  verifyPaystackTransactionWithBackend,
   VACATION_HARD_COPY_ASSURANCE_NOTE
 } from '../utils/resultFeeService';
-import { PaystackButton } from 'react-paystack';
+import { PaystackCheckoutButton, PaystackCheckoutResponse } from './PaystackCheckoutButton';
 
 interface PaystackResultFeeModalProps {
   isOpen: boolean;
@@ -37,81 +37,63 @@ export const PaystackResultFeeModal: React.FC<PaystackResultFeeModalProps> = ({
   fallbackPublicKey,
   feeAmount
 }) => {
-  const [isProcessing, setIsProcessing] = useState(false);
+  const [isVerifying, setIsVerifying] = useState(false);
+  const [verifyError, setVerifyError] = useState('');
   const [customEmail, setCustomEmail] = useState(
     payerEmail || student.parentEmail || student.email || `${student.id.toLowerCase().replace(/[^a-z0-9]/g, '')}@godshand.edu.ng`
   );
   const [customPayerName, setCustomPayerName] = useState(payerName || `${student.name}'s Guardian`);
+  const [txReference] = useState(
+    () => `PSK-RES-${student.id.replace(/[^a-zA-Z0-9]/g, '')}-${Date.now()}`
+  );
 
   if (!isOpen) return null;
 
   const effectiveGrade = targetGrade || student.grade;
   const finalFeeAmount = feeAmount && feeAmount > 0 ? feeAmount : RESULT_FEE_AMOUNT_NAIRA;
-  const finalFeeKobo = finalFeeAmount * 100;
+  const finalFeeKobo = Math.round(finalFeeAmount * 100);
 
   const publicKey = getPaystackPublicKey(fallbackPublicKey);
   const paystackLiveConfigured = isPaystackLiveConfigured(fallbackPublicKey);
-  const txReference = `PSK-RES-${student.id.replace(/[^a-zA-Z0-9]/g, '')}-${Date.now()}`;
+  const cleanEmail = customEmail.trim() || `${student.id.toLowerCase()}@godshand.edu.ng`;
 
-  const paystackConfig = {
-    reference: txReference,
-    email: customEmail.trim() || `${student.id.toLowerCase()}@godshand.edu.ng`,
-    amount: finalFeeKobo,
-    publicKey: publicKey,
-    currency: 'NGN',
-    metadata: {
-      custom_fields: [
-        { display_name: "Student Name", variable_name: "student_name", value: student.name },
-        { display_name: "Student ID", variable_name: "student_id", value: student.id },
-        { display_name: "Academic Class", variable_name: "grade", value: effectiveGrade },
-        { display_name: "Academic Term", variable_name: "term", value: term },
-        { display_name: "Academic Session", variable_name: "session", value: session },
-        { display_name: "Payer Name", variable_name: "payer_name", value: customPayerName },
-        { display_name: "Fee Type", variable_name: "fee_type", value: "result_checker_fee" }
-      ]
-    }
-  };
-
-  const handlePaystackSuccess = (response: any) => {
-    setIsProcessing(true);
+  const handlePaystackSuccess = async (response: PaystackCheckoutResponse) => {
+    setVerifyError('');
+    setIsVerifying(true);
     const confirmedRef = response?.reference || txReference;
+
+    const verification = await verifyPaystackTransactionWithBackend({
+      reference: confirmedRef,
+      expectedAmountKobo: finalFeeKobo,
+      email: cleanEmail,
+      studentId: student.id,
+      grade: effectiveGrade,
+      paymentType: 'result_fee'
+    });
+
+    if (!verification.verified) {
+      setIsVerifying(false);
+      setVerifyError(
+        verification.error ||
+          'Backend Paystack verification failed. Your fee has not been marked as paid.'
+      );
+      return;
+    }
+
     const paymentPayload = buildResultFeePaymentPayload(
       student,
       term,
       session,
-      confirmedRef,
+      verification.reference,
       customPayerName,
-      customEmail,
+      cleanEmail,
       finalFeeAmount,
       effectiveGrade
     );
 
-    setTimeout(() => {
-      setIsProcessing(false);
-      onSuccess(paymentPayload);
-      onClose();
-    }, 400);
-  };
-
-  const handleSimulateInstantPayment = () => {
-    setIsProcessing(true);
-    const simulatedRef = `SIM-${Date.now().toString().slice(-8)}`;
-    const paymentPayload = buildResultFeePaymentPayload(
-      student,
-      term,
-      session,
-      simulatedRef,
-      customPayerName || 'Direct Verification',
-      customEmail,
-      finalFeeAmount,
-      effectiveGrade
-    );
-
-    setTimeout(() => {
-      setIsProcessing(false);
-      onSuccess(paymentPayload);
-      onClose();
-    }, 500);
+    setIsVerifying(false);
+    onSuccess(paymentPayload);
+    onClose();
   };
 
   return (
@@ -128,7 +110,7 @@ export const PaystackResultFeeModal: React.FC<PaystackResultFeeModalProps> = ({
                 Terminal Result Fee Clearance
               </h3>
               <p className="text-xs text-slate-500 font-bold break-words">
-                God's Hand Int'l Model School • {paystackLiveConfigured ? 'Paystack Gateway Active' : 'Bank Transfer / Sandbox Evaluation'}
+                God's Hand Int'l Model School • {paystackLiveConfigured ? 'Paystack Gateway Active' : 'Bank Transfer / Key Pending'}
               </p>
             </div>
           </div>
@@ -136,7 +118,8 @@ export const PaystackResultFeeModal: React.FC<PaystackResultFeeModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[44px] min-w-[44px] rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 hover:text-slate-900 font-black text-base flex items-center justify-center transition-all shrink-0"
+            disabled={isVerifying}
+            className="min-h-[44px] min-w-[44px] rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 hover:text-slate-900 font-black text-base flex items-center justify-center transition-all shrink-0 disabled:opacity-50"
             title="Close"
             aria-label="Close modal"
           >
@@ -149,10 +132,11 @@ export const PaystackResultFeeModal: React.FC<PaystackResultFeeModalProps> = ({
           <div className="p-3.5 bg-blue-50 border-2 border-blue-200 rounded-2xl text-xs text-blue-950 space-y-1">
             <p className="font-black text-blue-900 flex items-center gap-1.5">
               <span>🏦</span>
-              <span>Online Card Gateway Pending Registration</span>
+              <span>Paystack Keys Required for Online Card Checkout</span>
             </p>
             <p className="text-[11px] leading-relaxed break-words text-slate-700">
-              Live Paystack online card checkout will activate once school Paystack registration is completed. For now, pay via <strong>School Bank Transfer</strong> (Bursary approval) or use <strong>Instant Clearance Test Mode</strong> below.
+              Configure <code className="font-mono font-bold">VITE_PAYSTACK_PUBLIC_KEY</code> and{' '}
+              <code className="font-mono font-bold">PAYSTACK_SECRET_KEY</code> to accept live/test Paystack card payments with backend verification, or pay via <strong>School Bank Transfer</strong>.
             </p>
           </div>
         )}
@@ -186,7 +170,7 @@ export const PaystackResultFeeModal: React.FC<PaystackResultFeeModalProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <span className="text-[11px] font-black uppercase tracking-wider text-yellow-300 block">
-                Official Result Access Fee
+                Official Result Access Fee ({effectiveGrade})
               </span>
               <span className="text-[10px] text-slate-300">One-time per academic term</span>
             </div>
@@ -194,20 +178,18 @@ export const PaystackResultFeeModal: React.FC<PaystackResultFeeModalProps> = ({
               <span className="font-mono font-black text-2xl sm:text-3xl text-yellow-400">
                 ₦{finalFeeAmount.toLocaleString()}
               </span>
-              <span className="text-[10px] text-slate-400 block font-mono">{(finalFeeAmount * 100).toLocaleString()} Kobo</span>
+              <span className="text-[10px] text-slate-400 block font-mono">{finalFeeKobo.toLocaleString()} Kobo</span>
             </div>
           </div>
 
           <p className="text-xs text-slate-300 leading-relaxed font-medium break-words">
-            Paying this <strong>₦{finalFeeAmount.toLocaleString()}</strong> fee grants <strong>instant, unlimited permanent access</strong> to view, print, and download official signed terminal report cards with positions for <strong>{term}</strong>.
+            Paying this <strong>₦{finalFeeAmount.toLocaleString()}</strong> fee grants <strong>instant, unlimited permanent access</strong> to view, print, and download official signed terminal report cards with positions for <strong>{effectiveGrade} • {term}</strong>.
           </p>
 
           <div className="flex items-start sm:items-center gap-2 text-[11px] text-emerald-400 font-black pt-1">
             <span className="shrink-0">🔒</span>
             <span className="break-words">
-              {paystackLiveConfigured
-                ? 'Secured via Paystack: Debit Card, Bank Transfer, USSD & OPay'
-                : 'School Bank Transfer & Bursary Clearance Supported'}
+              Verified server-side with Paystack before unlocking report card
             </span>
           </div>
         </div>
@@ -254,38 +236,53 @@ export const PaystackResultFeeModal: React.FC<PaystackResultFeeModalProps> = ({
           </div>
         </div>
 
+        {isVerifying && (
+          <div className="p-3.5 bg-blue-50 border-2 border-blue-200 rounded-2xl text-xs font-black text-blue-900 flex items-center gap-2">
+            <span className="animate-spin">⏳</span>
+            <span>Verifying Paystack payment with server before unlocking...</span>
+          </div>
+        )}
+
+        {verifyError && (
+          <div className="p-3.5 bg-rose-50 border-2 border-rose-200 rounded-2xl text-xs font-bold text-rose-700 break-words">
+            {verifyError}
+          </div>
+        )}
+
         {/* Actions & Buttons */}
         <div className="space-y-3 pt-2">
-          {/* Render Paystack checkout button only when a real key is configured */}
-          {paystackLiveConfigured && (
-            <PaystackButton
-              {...paystackConfig}
-              text={isProcessing ? "Verifying Paystack Payment..." : `⚡ Pay ₦${finalFeeAmount.toLocaleString()} with Paystack`}
-              onSuccess={handlePaystackSuccess}
-              onClose={() => setIsProcessing(false)}
-              disabled={isProcessing}
-              className="w-full min-h-[48px] py-3.5 px-4 bg-emerald-600 hover:bg-emerald-500 text-white rounded-2xl font-black text-xs sm:text-sm uppercase tracking-wider shadow-xl transition-all flex items-center justify-center gap-2 cursor-pointer active:scale-95 disabled:opacity-50"
-            />
-          )}
-
-          {/* Instant Clearance / Sandbox Verification Button */}
-          <button
-            type="button"
-            onClick={handleSimulateInstantPayment}
-            disabled={isProcessing}
-            className="w-full min-h-[44px] py-3 px-4 bg-blue-900 hover:bg-blue-800 text-yellow-400 rounded-2xl font-black text-xs uppercase tracking-wider shadow transition-all flex items-center justify-center gap-2 cursor-pointer active:scale-95"
-            title="Instant authorization while Paystack registration is pending"
-          >
-            <span>✓</span>
-            <span className="break-words whitespace-normal">
-              {paystackLiveConfigured ? 'Instant Clearance Test Mode (Record Payment & Unlock)' : 'Sandbox / Direct Verification Clearance (Unlock)'}
-            </span>
-          </button>
+          <PaystackCheckoutButton
+            email={cleanEmail}
+            amount={finalFeeKobo}
+            reference={txReference}
+            publicKey={publicKey}
+            metadata={{
+              custom_fields: [
+                { display_name: 'Student Name', variable_name: 'student_name', value: student.name },
+                { display_name: 'Student ID', variable_name: 'student_id', value: student.id },
+                { display_name: 'Academic Class', variable_name: 'grade', value: effectiveGrade },
+                { display_name: 'Academic Term', variable_name: 'term', value: term },
+                { display_name: 'Academic Session', variable_name: 'session', value: session },
+                { display_name: 'Payer Name', variable_name: 'payer_name', value: customPayerName },
+                { display_name: 'Fee Type', variable_name: 'fee_type', value: 'result_checker_fee' }
+              ]
+            }}
+            label={
+              isVerifying
+                ? 'Verifying Paystack Payment...'
+                : `⚡ Pay ₦${finalFeeAmount.toLocaleString()} with Paystack`
+            }
+            disabled={isVerifying || !paystackLiveConfigured}
+            onSuccess={handlePaystackSuccess}
+            onClose={() => setIsVerifying(false)}
+            onError={(msg) => setVerifyError(msg)}
+          />
 
           <button
             type="button"
             onClick={onClose}
-            className="w-full min-h-[44px] py-2.5 text-xs font-bold text-slate-500 hover:text-slate-800 transition-colors"
+            disabled={isVerifying}
+            className="w-full min-h-[44px] py-2.5 text-xs font-bold text-slate-500 hover:text-slate-800 transition-colors disabled:opacity-50"
           >
             Cancel & Return
           </button>

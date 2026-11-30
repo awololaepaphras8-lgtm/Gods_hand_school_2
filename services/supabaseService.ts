@@ -291,13 +291,20 @@ export const fetchSupabaseState = async (): Promise<Partial<AppState> | null> =>
       });
     }
 
-    // 3. Fee Structures
+    // 3. Fee Structures (Tuition + Optional Per-Class Result Checker Price)
     if (feesRes.data && feesRes.data.length > 0) {
       const feeObj: FeeStructure = {};
+      const resultFeeObj: FeeStructure = {};
       feesRes.data.forEach((f: any) => {
         feeObj[f.grade] = Number(f.amount);
+        if (f.result_checker_fee !== null && f.result_checker_fee !== undefined && Number(f.result_checker_fee) > 0) {
+          resultFeeObj[f.grade] = Number(f.result_checker_fee);
+        }
       });
       partial.fees = feeObj;
+      if (Object.keys(resultFeeObj).length > 0) {
+        partial.resultCheckerFeesByGrade = resultFeeObj;
+      }
     }
 
     // 4. Payments
@@ -732,6 +739,8 @@ export const fetchSupabaseState = async (): Promise<Partial<AppState> | null> =>
         subject: ex.subject,
         grade: ex.grade,
         durationMinutes: Number(ex.duration_minutes || 30),
+        questionsPerStudent: ex.questions_per_student != null ? Number(ex.questions_per_student) : undefined,
+        shuffleQuestions: ex.shuffle_questions ?? true,
         isPublished: ex.is_published ?? true,
         createdBy: ex.created_by || 'School Administrator',
         createdAt: ex.created_at || new Date().toISOString(),
@@ -970,8 +979,24 @@ export const setupRealtimeSync = (
       case 'FEES_UPDATED':
         onStateUpdate(prev => ({
           ...prev,
-          fees: { ...prev.fees, [data.grade]: data.amount }
+          fees: { ...prev.fees, [data.grade]: data.amount },
+          resultCheckerFeesByGrade:
+            data.resultCheckerFee !== undefined
+              ? { ...(prev.resultCheckerFeesByGrade || {}), [data.grade]: data.resultCheckerFee }
+              : prev.resultCheckerFeesByGrade
         }));
+        break;
+
+      case 'FEES_REPLACED':
+        if (data) {
+          const nextFees = data.fees || data;
+          const nextResultFees = data.resultCheckerFeesByGrade;
+          onStateUpdate(prev => ({
+            ...prev,
+            fees: nextFees,
+            resultCheckerFeesByGrade: nextResultFees ?? prev.resultCheckerFeesByGrade
+          }));
+        }
         break;
 
       case 'CALENDAR_UPDATED':
@@ -1700,13 +1725,24 @@ export const setupRealtimeSync = (
                 fees: {
                   ...prev.fees,
                   [newRecord.grade]: Number(newRecord.amount)
-                }
+                },
+                resultCheckerFeesByGrade:
+                  newRecord.result_checker_fee !== null &&
+                  newRecord.result_checker_fee !== undefined &&
+                  Number(newRecord.result_checker_fee) > 0
+                    ? {
+                        ...(prev.resultCheckerFeesByGrade || {}),
+                        [newRecord.grade]: Number(newRecord.result_checker_fee)
+                      }
+                    : prev.resultCheckerFeesByGrade
               }));
             } else if (eventType === 'DELETE' && oldRecord.grade) {
               onStateUpdate(prev => {
                 const nextFees = { ...prev.fees };
                 delete nextFees[oldRecord.grade];
-                return { ...prev, fees: nextFees };
+                const nextResultFees = { ...(prev.resultCheckerFeesByGrade || {}) };
+                delete nextResultFees[oldRecord.grade];
+                return { ...prev, fees: nextFees, resultCheckerFeesByGrade: nextResultFees };
               });
             }
             break;
@@ -2246,6 +2282,8 @@ export const setupRealtimeSync = (
                   subject: newRecord.subject,
                   grade: newRecord.grade,
                   durationMinutes: Number(newRecord.duration_minutes || 30),
+                  questionsPerStudent: newRecord.questions_per_student != null ? Number(newRecord.questions_per_student) : undefined,
+                  shuffleQuestions: newRecord.shuffle_questions ?? true,
                   isPublished: newRecord.is_published ?? true,
                   createdBy: newRecord.created_by || 'School Administrator',
                   createdAt: newRecord.created_at || new Date().toISOString(),
@@ -2371,7 +2409,7 @@ export const realtimeService = {
 
     if (supabase) {
       try {
-        await supabase.from('fee_payments').upsert({
+        const basePayload = {
           id: payment.id,
           student_id: payment.studentId,
           student_name: payment.studentName,
@@ -2397,7 +2435,15 @@ export const realtimeService = {
           reviewed_by: payment.reviewedBy,
           reviewed_at: payment.reviewedAt,
           messages: payment.messages || []
-        });
+        };
+        const { error } = await supabase.from('fee_payments').upsert(basePayload);
+        // Fallback if database CHECK constraint has not yet added 'paid'
+        if (error && payment.status === 'paid') {
+          await supabase.from('fee_payments').upsert({
+            ...basePayload,
+            status: 'confirmed'
+          });
+        }
       } catch (err) {
         console.error('Supabase payment sync failed:', err);
       }
@@ -2877,25 +2923,45 @@ export const realtimeService = {
     }
   },
 
-  // Replace fee configuration: deletes old database entries and inserts only the new active fee values
-  replaceFeeConfiguration: async (newFees: { [key: string]: number }) => {
-    broadcastLocalChange({ type: 'FEES_REPLACED', data: newFees });
+  // Replace fee configuration: deletes old database entries and inserts only the new active tuition & result fees
+  replaceFeeConfiguration: async (
+    newFees: { [key: string]: number },
+    newResultFees?: { [key: string]: number }
+  ) => {
+    broadcastLocalChange({
+      type: 'FEES_REPLACED',
+      data: { fees: newFees, resultCheckerFeesByGrade: newResultFees }
+    });
 
     if (supabase) {
       try {
         // Delete all old fee records from database
         await supabase.from('fee_structures').delete().neq('grade', '__FORCE_PURGE_ALL__');
 
-        // Insert new active fee records
-        const rows = Object.entries(newFees).map(([grade, amount]) => ({
+        // Insert new active fee records (including per-class result_checker_fee)
+        const rowsWithResultFee = Object.entries(newFees).map(([grade, amount]) => ({
           grade,
           amount,
+          result_checker_fee:
+            newResultFees && typeof newResultFees[grade] === 'number' && newResultFees[grade] > 0
+              ? newResultFees[grade]
+              : 1000,
           term: 'First Term',
           updated_at: new Date().toISOString()
         }));
 
-        if (rows.length > 0) {
-          await supabase.from('fee_structures').insert(rows);
+        if (rowsWithResultFee.length > 0) {
+          const { error } = await supabase.from('fee_structures').insert(rowsWithResultFee);
+          if (error) {
+            // Graceful fallback if result_checker_fee column hasn't been added via SQL yet
+            const basicRows = Object.entries(newFees).map(([grade, amount]) => ({
+              grade,
+              amount,
+              term: 'First Term',
+              updated_at: new Date().toISOString()
+            }));
+            await supabase.from('fee_structures').insert(basicRows);
+          }
         }
       } catch (err) {
         console.error('Supabase replace fee configuration failed:', err);
@@ -3734,6 +3800,8 @@ export const realtimeService = {
         subject: exam.subject,
         grade: exam.grade,
         duration_minutes: exam.durationMinutes,
+        questions_per_student: exam.questionsPerStudent || exam.questions.length,
+        shuffle_questions: exam.shuffleQuestions !== false,
         is_published: exam.isPublished,
         created_by: exam.createdBy || 'School Administrator',
         created_at: exam.createdAt || now,

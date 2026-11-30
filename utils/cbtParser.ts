@@ -17,11 +17,40 @@ export interface CbtParseResult {
 
 const QUESTION_START_REGEX = /^(?:q(?:uestion)?\s*)?(\d{1,3})\s*[\.\)\:\-]\s+(.+)$/i;
 const OPTION_LINE_REGEX = /^\s*\(?([A-Da-d])\)?[\.\)\:\-]\s+(.+)$/;
-const ANSWER_LINE_REGEX = /^\s*(?:correct\s*answer|correct\s*option|answer\s*key|answer|ans|correct|key)\s*[:\-=\s]+\s*\(?([A-Da-d])\)?\b.*$/i;
-const ANSWER_KEY_HEADER_REGEX = /^\s*(?:answer\s*key|answers|marking\s*scheme|correct\s*answers)\s*[:\-]?\s*$/i;
+const ANSWER_LINE_REGEX = /^\s*(?:(?:objective|cbt)\s+)?(?:correct\s*answer|correct\s*option|answer\s*key|answer|ans|correct|key)\s*[:\-=\s]+\s*\(?([A-Da-d])\)?\s*[,\.]?\s*$/i;
+const ANSWER_KEY_HEADER_REGEX = /^\s*(?:(?:objective|cbt|section\s+[a-z0-9]+)\s+)?(?:answer\s*key|answers?|marking\s*scheme|correct\s*answers?)\s*[:\-]?\s*$/i;
+const MULTI_KEY_LINE_REGEX = /^\s*(?:(?:objective|cbt|section\s+[a-z0-9]+)\s+)?(?:answers?|answer\s*key|marking\s*scheme|correct\s*answers?)\s*[:\-]\s*(.+)$/i;
+const PURE_KEY_PAIRS_LINE_REGEX = /^\s*(?:\d{1,3}\s*[\.\)\:\-\s]+\s*\(?[A-Da-d]\)?\s*(?:[,;\|]\s*|$))+$/i;
 
 const createDraftId = (idx: number) =>
   `CBTQ-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+
+/**
+ * Parses an answer key string such as:
+ * "Objective Answer Key: 1-B, 2-C, 3-B, 4-B, 5-B, 6-C, 7-B, 8-B, 9-B, 10-B,"
+ * or multi-line "1. B\n2. C" into a 1-based question number -> option letter map.
+ */
+export const parseObjectiveAnswerKey = (rawKeyText: string): Record<number, CbtOptionKey> => {
+  const cleaned = (rawKeyText || '')
+    .replace(/\r\n/g, '\n')
+    .replace(/^\s*(?:(?:objective|cbt|section\s+[a-z0-9]+)\s+)?(?:answer\s*key|answers?|marking\s*scheme|correct\s*answers?)\s*[:\-]?/i, '')
+    .trim();
+
+  const map: Record<number, CbtOptionKey> = {};
+  if (!cleaned) return map;
+
+  const pairs = Array.from(
+    cleaned.matchAll(/(?:^|[\s,;\|]+)(\d{1,3})\s*[\.\)\:\-\s]+\s*\(?([A-Da-d])\)?(?=\s*(?:[,;\.\|]|$)|\s+\d)/g)
+  );
+  for (const kp of pairs) {
+    const qNum = parseInt(kp[1], 10);
+    const ans = kp[2].toUpperCase() as CbtOptionKey;
+    if (!Number.isNaN(qNum) && qNum > 0) {
+      map[qNum] = ans;
+    }
+  }
+  return map;
+};
 
 /**
  * Extracts inline options like "A) Cat  B) Dog  C) Bird  D) Fish" on a single line.
@@ -58,7 +87,8 @@ const extractTrailingAnswer = (line: string): { cleanedLine: string; answer?: Cb
 
 /**
  * Parses bulk pasted objective questions (1. ..., A) ..., B) ..., C) ..., D) ..., Answer: B)
- * as well as an optional trailing Answer Key section into editable objective question drafts.
+ * as well as an optional trailing Answer Key section (including "Objective Answer Key: 1-B, 2-C, ...")
+ * into editable objective question drafts.
  */
 export const parseBulkObjectiveQuestions = (rawText: string): CbtParseResult => {
   const normalized = (rawText || '').replace(/\r\n/g, '\n').trim();
@@ -75,15 +105,7 @@ export const parseBulkObjectiveQuestions = (rawText: string): CbtParseResult => 
   if (keyHeaderIdx !== -1) {
     const keySection = lines.slice(keyHeaderIdx + 1).join('\n');
     bodyLines = lines.slice(0, keyHeaderIdx);
-
-    const keyPairs = Array.from(keySection.matchAll(/(\d{1,3})\s*[\.\)\:\-\s]+\s*\(?([A-Da-d])\)?/g));
-    for (const kp of keyPairs) {
-      const qNum = parseInt(kp[1], 10);
-      const ans = kp[2].toUpperCase() as CbtOptionKey;
-      if (!Number.isNaN(qNum)) {
-        answerKeyMap[qNum] = ans;
-      }
-    }
+    Object.assign(answerKeyMap, parseObjectiveAnswerKey(keySection));
   }
 
   interface WorkingQuestion {
@@ -97,6 +119,7 @@ export const parseBulkObjectiveQuestions = (rawText: string): CbtParseResult => 
   const working: WorkingQuestion[] = [];
   let current: WorkingQuestion | null = null;
   let fallbackCounter = 1;
+  let readingMultiLineKey = false;
 
   const pushCurrent = () => {
     if (current) {
@@ -109,17 +132,35 @@ export const parseBulkObjectiveQuestions = (rawText: string): CbtParseResult => 
     const line = rawLine.trim();
     if (!line) {
       if (current) current.lastOptionKey = null;
+      readingMultiLineKey = false;
       continue;
     }
 
-    // Also detect single-line answer key summary at bottom like "Answers: 1. B, 2. C, 3. A"
-    const multiKeyMatch = line.match(/^(?:answers?|answer\s*key)\s*[:\-]\s*(.+)$/i);
-    if (multiKeyMatch && /\d+\s*[\.\)\:\-\s]+[A-Da-d]/i.test(multiKeyMatch[1])) {
-      const pairs = Array.from(multiKeyMatch[1].matchAll(/(\d{1,3})\s*[\.\)\:\-\s]+\s*\(?([A-Da-d])\)?/g));
-      if (pairs.length >= 2) {
-        for (const kp of pairs) {
-          answerKeyMap[parseInt(kp[1], 10)] = kp[2].toUpperCase() as CbtOptionKey;
-        }
+    // Detect single-line or wrapped answer key summary such as:
+    // "Objective Answer Key: 1-B, 2-C, 3-B, 4-B, 5-B, 6-C, 7-B, 8-B, 9-B, 10-B,"
+    const multiKeyMatch = line.match(MULTI_KEY_LINE_REGEX);
+    if (multiKeyMatch) {
+      const parsedPairs = parseObjectiveAnswerKey(multiKeyMatch[1]);
+      if (Object.keys(parsedPairs).length >= 1) {
+        Object.assign(answerKeyMap, parsedPairs);
+        readingMultiLineKey = true;
+        if (current) current.lastOptionKey = null;
+        continue;
+      }
+    }
+
+    if (readingMultiLineKey && PURE_KEY_PAIRS_LINE_REGEX.test(line)) {
+      Object.assign(answerKeyMap, parseObjectiveAnswerKey(line));
+      continue;
+    }
+    readingMultiLineKey = false;
+
+    // Also detect standalone key-pair lines at the bottom (e.g. "1-B, 2-C, 3-B, ...") even without header
+    if (PURE_KEY_PAIRS_LINE_REGEX.test(line) && /\d+\s*[\.\)\:\-\s]+\s*\(?[A-Da-d]\)?\s*[,;\|]/.test(line)) {
+      const parsedPairs = parseObjectiveAnswerKey(line);
+      if (Object.keys(parsedPairs).length >= 2) {
+        Object.assign(answerKeyMap, parsedPairs);
+        if (current) current.lastOptionKey = null;
         continue;
       }
     }

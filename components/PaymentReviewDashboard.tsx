@@ -54,7 +54,7 @@ export const PaymentReviewDashboard: React.FC<PaymentReviewDashboardProps> = ({
 
   // Quick stats
   const pendingPayments = payments.filter(p => p.status === 'pending');
-  const confirmedPayments = payments.filter(p => p.status === 'confirmed' || (!p.status));
+  const confirmedPayments = payments.filter(p => p.status === 'confirmed' || p.status === 'paid' || (!p.status));
   const declinedPayments = payments.filter(p => p.status === 'declined');
 
   const totalPendingAmount = pendingPayments.reduce((sum, p) => sum + p.amount, 0);
@@ -64,7 +64,7 @@ export const PaymentReviewDashboard: React.FC<PaymentReviewDashboardProps> = ({
   const filteredPayments = payments.filter(p => {
     // Status filter
     if (activeFilter === 'pending' && p.status !== 'pending') return false;
-    if (activeFilter === 'confirmed' && p.status !== 'confirmed' && p.status) return false;
+    if (activeFilter === 'confirmed' && p.status !== 'confirmed' && p.status !== 'paid' && p.status) return false;
     if (activeFilter === 'declined' && p.status !== 'declined') return false;
 
     // Search query
@@ -424,7 +424,7 @@ export const PaymentReviewDashboard: React.FC<PaymentReviewDashboardProps> = ({
         <div className="space-y-6">
           {filteredPayments.map((payment) => {
             const isPending = payment.status === 'pending';
-            const isConfirmed = payment.status === 'confirmed' || (!payment.status);
+            const isConfirmed = payment.status === 'confirmed' || payment.status === 'paid' || (!payment.status);
             const isDeclined = payment.status === 'declined';
             const matchingStudent = students.find(s => s.id === payment.studentId || s.name.toLowerCase() === payment.studentName.toLowerCase());
 

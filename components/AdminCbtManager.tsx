@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { CbtAttempt, CbtExam, CbtOptionKey, CbtQuestion } from '../types';
 import { GRADE_ORDER, STANDARD_SUBJECTS } from '../constants';
-import { draftsToCbtQuestions, parseBulkObjectiveQuestions, ParsedCbtQuestionDraft } from '../utils/cbtParser';
+import { draftsToCbtQuestions, parseBulkObjectiveQuestions, parseObjectiveAnswerKey, ParsedCbtQuestionDraft } from '../utils/cbtParser';
 import { realtimeService } from '../services/supabaseService';
 
 interface AdminCbtManagerProps {
@@ -35,6 +35,8 @@ D) Going to school today we are
 Answer: B`;
 
 const DURATION_PRESETS = [10, 15, 20, 30, 45, 60, 90];
+const QUESTIONS_PER_STUDENT_PRESETS = [10, 20, 25, 30, 40, 50];
+const MIN_BANK_QUESTIONS = 50;
 
 const createBlankDraft = (): ParsedCbtQuestionDraft => ({
   id: `CBTQ-${Date.now()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`,
@@ -69,8 +71,11 @@ export const AdminCbtManager: React.FC<AdminCbtManagerProps> = ({
   const [subject, setSubject] = useState('Mathematics');
   const [grade, setGrade] = useState<string>('Basic 5');
   const [durationMinutes, setDurationMinutes] = useState<number>(30);
+  const [questionsPerStudent, setQuestionsPerStudent] = useState<number>(30);
+  const [shuffleQuestions, setShuffleQuestions] = useState<boolean>(true);
   const [isPublished, setIsPublished] = useState<boolean>(true);
   const [pasteBoxText, setPasteBoxText] = useState('');
+  const [answerKeyText, setAnswerKeyText] = useState('');
   const [questionDrafts, setQuestionDrafts] = useState<ParsedCbtQuestionDraft[]>([]);
   const [parseNotice, setParseNotice] = useState<{ type: 'info' | 'warn'; messages: string[] } | null>(null);
   const [saveFeedback, setSaveFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
@@ -88,8 +93,11 @@ export const AdminCbtManager: React.FC<AdminCbtManagerProps> = ({
     setSubject('Mathematics');
     setGrade('Basic 5');
     setDurationMinutes(30);
+    setQuestionsPerStudent(30);
+    setShuffleQuestions(true);
     setIsPublished(true);
     setPasteBoxText('');
+    setAnswerKeyText('');
     setQuestionDrafts([]);
     setParseNotice(null);
     setSaveFeedback(null);
@@ -101,6 +109,8 @@ export const AdminCbtManager: React.FC<AdminCbtManagerProps> = ({
     setSubject(exam.subject);
     setGrade(exam.grade);
     setDurationMinutes(exam.durationMinutes);
+    setQuestionsPerStudent(exam.questionsPerStudent || exam.questions?.length || 30);
+    setShuffleQuestions(exam.shuffleQuestions !== false);
     setIsPublished(exam.isPublished);
     setQuestionDrafts(
       (exam.questions || []).map(q => ({
@@ -114,6 +124,7 @@ export const AdminCbtManager: React.FC<AdminCbtManagerProps> = ({
       }))
     );
     setPasteBoxText('');
+    setAnswerKeyText('');
     setParseNotice(null);
     setSaveFeedback(null);
     setSubView('builder');
@@ -126,15 +137,59 @@ export const AdminCbtManager: React.FC<AdminCbtManagerProps> = ({
       return;
     }
 
+    const extraKeyMap = answerKeyText.trim() ? parseObjectiveAnswerKey(answerKeyText) : {};
+    const mergedQuestions = result.questions.map((q, idx) => {
+      const overrideAns = extraKeyMap[idx + 1];
+      return overrideAns ? { ...q, correctOption: overrideAns } : q;
+    });
+
     setQuestionDrafts(prev =>
-      mode === 'append' ? [...prev, ...result.questions] : result.questions
+      mode === 'append' ? [...prev, ...mergedQuestions] : mergedQuestions
     );
     setParseNotice({
-      type: result.warnings.length > 0 ? 'warn' : 'info',
+      type: result.warnings.length > 0 && Object.keys(extraKeyMap).length === 0 ? 'warn' : 'info',
       messages: [
-        `Parsed ${result.questions.length} objective question${result.questions.length === 1 ? '' : 's'} into editable cards below.`,
-        ...result.warnings.slice(0, 5)
+        `Parsed ${mergedQuestions.length} objective question${mergedQuestions.length === 1 ? '' : 's'} into editable cards below.`,
+        ...(Object.keys(extraKeyMap).length > 0
+          ? [`Applied ${Object.keys(extraKeyMap).length} answer key mapping(s) from the Answer Key box.`]
+          : result.warnings.slice(0, 5))
       ]
+    });
+  };
+
+  const handleApplyAnswerKey = () => {
+    const keyMap = parseObjectiveAnswerKey(answerKeyText);
+    const entries = Object.entries(keyMap);
+    if (entries.length === 0) {
+      setParseNotice({
+        type: 'warn',
+        messages: ['No valid answer pairs found. Use format like: Objective Answer Key: 1-B, 2-C, 3-B, 4-B, 5-B']
+      });
+      return;
+    }
+    if (questionDrafts.length === 0) {
+      setParseNotice({
+        type: 'warn',
+        messages: [`Detected ${entries.length} answer key entries. Add or parse questions first, then click Apply Answer Key.`]
+      });
+      return;
+    }
+
+    let appliedCount = 0;
+    setQuestionDrafts(prev =>
+      prev.map((q, idx) => {
+        const mapped = keyMap[idx + 1];
+        if (mapped) {
+          appliedCount += 1;
+          return { ...q, correctOption: mapped };
+        }
+        return q;
+      })
+    );
+
+    setParseNotice({
+      type: 'info',
+      messages: [`Applied Objective Answer Key to ${appliedCount} of ${questionDrafts.length} question cards.`]
     });
   };
 
@@ -176,10 +231,17 @@ export const AdminCbtManager: React.FC<AdminCbtManagerProps> = ({
       setSaveFeedback({ type: 'error', text: 'Duration must be at least 1 minute.' });
       return;
     }
-    if (questionDrafts.length === 0) {
+    if (questionDrafts.length < MIN_BANK_QUESTIONS) {
       setSaveFeedback({
         type: 'error',
-        text: 'Add or parse at least one objective question before saving.'
+        text: `Please add at least ${MIN_BANK_QUESTIONS} objective questions to the exam bank before saving (currently ${questionDrafts.length}/${MIN_BANK_QUESTIONS}).`
+      });
+      return;
+    }
+    if (!questionsPerStudent || questionsPerStudent < 1 || questionsPerStudent > questionDrafts.length) {
+      setSaveFeedback({
+        type: 'error',
+        text: `Questions for each student to answer must be between 1 and ${questionDrafts.length} (total questions in the bank).`
       });
       return;
     }
@@ -214,6 +276,8 @@ export const AdminCbtManager: React.FC<AdminCbtManagerProps> = ({
       subject: subject.trim(),
       grade,
       durationMinutes: Number(durationMinutes),
+      questionsPerStudent: Math.min(Number(questionsPerStudent), questions.length),
+      shuffleQuestions,
       isPublished,
       createdBy: existingExam?.createdBy || adminName,
       createdAt: existingExam?.createdAt || now,
@@ -234,7 +298,7 @@ export const AdminCbtManager: React.FC<AdminCbtManagerProps> = ({
         setEditingExamId(examId);
         setSaveFeedback({
           type: 'success',
-          text: `Saved "${examPayload.title}" with ${questions.length} objective questions to Supabase.`
+          text: `Saved "${examPayload.title}" (${questions.length} questions in bank; each student answers ${examPayload.questionsPerStudent} randomized questions) to Supabase.`
         });
       }
     } finally {
@@ -496,6 +560,76 @@ export const AdminCbtManager: React.FC<AdminCbtManagerProps> = ({
                 </label>
               </div>
             </div>
+
+            {/* Questions Per Student & Shuffling Policy */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-end pt-2 border-t border-slate-200">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                  Questions Each Student Will Answer (From 50+ Question Bank) *
+                </label>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="number"
+                    min={1}
+                    max={Math.max(50, questionDrafts.length)}
+                    required
+                    value={questionsPerStudent}
+                    onChange={(e) => setQuestionsPerStudent(Math.max(1, parseInt(e.target.value || '1', 10)))}
+                    className="w-24 min-h-[44px] px-3 py-2 bg-white border border-slate-300 rounded-xl text-sm font-mono font-bold tabular-nums text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-900"
+                  />
+                  <div className="flex flex-wrap gap-1.5">
+                    {QUESTIONS_PER_STUDENT_PRESETS.map(cnt => (
+                      <button
+                        key={cnt}
+                        type="button"
+                        onClick={() => setQuestionsPerStudent(cnt)}
+                        className={`min-h-[38px] px-2.5 py-1 rounded-lg text-xs font-bold tabular-nums border transition-colors ${
+                          questionsPerStudent === cnt
+                            ? 'bg-blue-900 text-yellow-400 border-blue-900'
+                            : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                        }`}
+                      >
+                        {cnt} Qs
+                      </button>
+                    ))}
+                    {questionDrafts.length > 50 && (
+                      <button
+                        type="button"
+                        onClick={() => setQuestionsPerStudent(questionDrafts.length)}
+                        className={`min-h-[38px] px-2.5 py-1 rounded-lg text-xs font-bold tabular-nums border transition-colors ${
+                          questionsPerStudent === questionDrafts.length
+                            ? 'bg-blue-900 text-yellow-400 border-blue-900'
+                            : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                        }`}
+                      >
+                        All ({questionDrafts.length})
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <p className="text-[11px] text-slate-500 mt-1">
+                  Admin question bank must have at least <strong>50 questions</strong>. Each student draws <strong>{questionsPerStudent}</strong> randomized questions.
+                </p>
+              </div>
+
+              <div className="flex items-center justify-between bg-white border border-slate-200 rounded-xl px-4 py-3">
+                <div>
+                  <p className="text-xs font-bold text-slate-800">Mix / Randomize Questions Per Student</p>
+                  <p className="text-[11px] text-slate-500">Every student gets a different shuffled question order &amp; draw</p>
+                </div>
+                <label className="inline-flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={shuffleQuestions}
+                    onChange={(e) => setShuffleQuestions(e.target.checked)}
+                    className="w-5 h-5 accent-blue-900"
+                  />
+                  <span className="text-xs font-black uppercase text-slate-700">
+                    {shuffleQuestions ? 'Mixed' : 'Fixed'}
+                  </span>
+                </label>
+              </div>
+            </div>
           </div>
 
           {/* Direct Paste Parser Card */}
@@ -506,7 +640,7 @@ export const AdminCbtManager: React.FC<AdminCbtManagerProps> = ({
                   2. Paste Questions Directly (Auto-Parser)
                 </h4>
                 <p className="text-xs text-slate-600 mt-0.5">
-                  Paste numbered questions (<code className="font-mono bg-slate-100 px-1 rounded">1. Question...</code>) with options (<code className="font-mono bg-slate-100 px-1 rounded">A) ... B) ... C) ... D) ...</code>) and optional <code className="font-mono bg-slate-100 px-1 rounded">Answer: B</code> or a trailing Answer Key block.
+                  Paste numbered questions (<code className="font-mono bg-slate-100 px-1 rounded">1. Question...</code>) with options (<code className="font-mono bg-slate-100 px-1 rounded">A) ... B) ... C) ... D) ...</code>) and optional <code className="font-mono bg-slate-100 px-1 rounded">Answer: B</code> or <code className="font-mono bg-slate-100 px-1 rounded">Objective Answer Key: 1-B, 2-C, 3-B...</code>.
                 </p>
               </div>
               <button
@@ -522,9 +656,32 @@ export const AdminCbtManager: React.FC<AdminCbtManagerProps> = ({
               rows={7}
               value={pasteBoxText}
               onChange={(e) => setPasteBoxText(e.target.value)}
-              placeholder={`1. What is the capital of Oyo State?\nA) Abeokuta\nB) Ibadan\nC) Osogbo\nD) Akure\nAnswer: B`}
+              placeholder={`1. What is the capital of Oyo State?\nA) Abeokuta\nB) Ibadan\nC) Osogbo\nD) Akure\n\nObjective Answer Key: 1-B, 2-C, 3-B, ...`}
               className="w-full p-3.5 bg-slate-50 border border-slate-300 rounded-xl text-sm font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-900 whitespace-pre-wrap"
             />
+
+            {/* Optional Bulk Answer Key Box */}
+            <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-2">
+              <label className="block text-xs font-bold text-slate-800">
+                Optional Bulk Answer Key (or include it at the bottom of your pasted questions)
+              </label>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="text"
+                  value={answerKeyText}
+                  onChange={(e) => setAnswerKeyText(e.target.value)}
+                  placeholder="Objective Answer Key: 1-B, 2-C, 3-B, 4-B, 5-B, 6-C, 7-B, 8-B, 9-B, 10-B,"
+                  className="flex-1 min-h-[42px] px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs sm:text-sm font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-900"
+                />
+                <button
+                  type="button"
+                  onClick={handleApplyAnswerKey}
+                  className="min-h-[42px] px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-xs font-black uppercase tracking-wider transition-colors whitespace-nowrap shrink-0"
+                >
+                  Apply Answer Key
+                </button>
+              </div>
+            </div>
 
             <div className="flex flex-wrap items-center gap-2.5">
               <button
@@ -570,9 +727,22 @@ export const AdminCbtManager: React.FC<AdminCbtManagerProps> = ({
           {/* Editable Objective Question Cards */}
           <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h4 className="font-serif font-black text-base sm:text-lg text-blue-950">
-                3. Objective Question Cards (<span className="tabular-nums">{questionDrafts.length}</span>)
-              </h4>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <h4 className="font-serif font-black text-base sm:text-lg text-blue-950">
+                  3. Objective Question Bank (<span className="tabular-nums">{questionDrafts.length}</span>)
+                </h4>
+                <span
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-black uppercase tracking-wider tabular-nums ${
+                    questionDrafts.length >= MIN_BANK_QUESTIONS
+                      ? 'bg-emerald-100 text-emerald-800'
+                      : 'bg-amber-100 text-amber-900'
+                  }`}
+                >
+                  {questionDrafts.length >= MIN_BANK_QUESTIONS
+                    ? `${questionDrafts.length} / 50+ Minimum Met`
+                    : `${questionDrafts.length} / 50 Minimum (${MIN_BANK_QUESTIONS - questionDrafts.length} more needed)`}
+                </span>
+              </div>
               {questionDrafts.length > 0 && (
                 <button
                   type="button"
@@ -795,10 +965,17 @@ export const AdminCbtManager: React.FC<AdminCbtManagerProps> = ({
                         </span>
                       </div>
 
-                      <div className="grid grid-cols-3 gap-2 pt-2 text-center bg-slate-50 rounded-xl p-2.5 border border-slate-100">
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 text-center bg-slate-50 rounded-xl p-2.5 border border-slate-100">
                         <div>
-                          <span className="block text-[10px] font-bold uppercase text-slate-500">Questions</span>
+                          <span className="block text-[10px] font-bold uppercase text-slate-500">Question Bank</span>
                           <span className="text-sm font-black text-blue-950 tabular-nums">{exam.questions?.length || 0}</span>
+                        </div>
+                        <div>
+                          <span className="block text-[10px] font-bold uppercase text-slate-500">Per Student</span>
+                          <span className="text-sm font-black text-blue-950 tabular-nums">
+                            {Math.min(exam.questionsPerStudent || exam.questions?.length || 0, exam.questions?.length || 0)}
+                            {exam.shuffleQuestions !== false ? ' Mixed' : ''}
+                          </span>
                         </div>
                         <div>
                           <span className="block text-[10px] font-bold uppercase text-slate-500">Duration</span>

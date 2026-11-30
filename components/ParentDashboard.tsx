@@ -53,6 +53,7 @@ interface ParentDashboardProps {
   onUpdateChildPhoto?: (studentId: string, photoBase64: string) => void;
   bankAccountConfig?: SchoolBankAccountConfig;
   resultCheckerFees?: ResultCheckerFeeRecord[];
+  resultCheckerFeesByGrade?: FeeStructure;
   examTimetables?: ExamTimetable[];
 }
 
@@ -76,6 +77,7 @@ export const ParentDashboard: React.FC<ParentDashboardProps> = ({
   onUpdateChildPhoto,
   bankAccountConfig = DEFAULT_BANK_ACCOUNT_CONFIG,
   resultCheckerFees,
+  resultCheckerFeesByGrade,
   examTimetables = []
 }) => {
   const activeBank = bankAccountConfig || DEFAULT_BANK_ACCOUNT_CONFIG;
@@ -716,7 +718,7 @@ export const ParentDashboard: React.FC<ParentDashboardProps> = ({
                                       {p.type === 'full' ? 'Full Payment' : p.type === 'installment_1' ? '1st Installment' : '2nd Installment'}
                                     </span>
                                     <span className={`px-2 py-0.5 rounded font-black text-[10px] uppercase ${
-                                      p.status === 'confirmed'
+                                      p.status === 'confirmed' || p.status === 'paid'
                                         ? 'bg-emerald-100 text-emerald-800'
                                         : p.status === 'declined'
                                           ? 'bg-rose-100 text-rose-800'
@@ -809,7 +811,7 @@ export const ParentDashboard: React.FC<ParentDashboardProps> = ({
                                 ? `Awaiting Admin approval to broadcast ${selectedReportTerm} results for ${activeChild.grade}`
                                 : isPaid
                                   ? `View official ${selectedReportTerm} report card PDF`
-                                  : `Pay ₦${getResultFeeAmount(bankAccountConfig, resultCheckerFees, selectedReportTerm, activeSession).toLocaleString()} via Paystack to unlock ${selectedReportTerm} report card dossier`
+                                  : `Pay ₦${getResultFeeAmount(bankAccountConfig, resultCheckerFees, selectedReportTerm, activeSession, activeChild.grade, resultCheckerFeesByGrade).toLocaleString()} via Paystack to unlock ${selectedReportTerm} report card dossier`
                             }
                           >
                             <span className="shrink-0">{!isBroadcastReady ? '⏳' : isPaid ? '📄' : '💳'}</span>
@@ -818,7 +820,7 @@ export const ParentDashboard: React.FC<ParentDashboardProps> = ({
                                 ? `Awaiting Admin Broadcast (${selectedReportTerm})`
                                 : isPaid
                                   ? `${selectedReportTerm} Report Card (Unlocked)`
-                                  : `Pay ₦${getResultFeeAmount(bankAccountConfig, resultCheckerFees, selectedReportTerm, activeSession).toLocaleString()} to Unlock ${selectedReportTerm} (Paystack)`}
+                                  : `Pay ₦${getResultFeeAmount(bankAccountConfig, resultCheckerFees, selectedReportTerm, activeSession, activeChild.grade, resultCheckerFeesByGrade).toLocaleString()} to Unlock ${selectedReportTerm} (Paystack)`}
                             </span>
                           </button>
                         </>
@@ -913,7 +915,7 @@ export const ParentDashboard: React.FC<ParentDashboardProps> = ({
                           {activeChild.grade} • {selectedReportTerm} Awaiting Admin Broadcast Permission
                         </h4>
                         <p className="text-xs text-slate-600 font-medium max-w-xl mx-auto">
-                          Once the School Administrator approves staff permission to broadcast {activeChild.grade} ({selectedReportTerm}) results, you can pay ₦{getResultFeeAmount(bankAccountConfig, resultCheckerFees, selectedReportTerm, activeSession).toLocaleString()} to unlock and view them anytime.
+                          Once the School Administrator approves staff permission to broadcast {activeChild.grade} ({selectedReportTerm}) results, you can pay ₦{getResultFeeAmount(bankAccountConfig, resultCheckerFees, selectedReportTerm, activeSession, activeChild.grade, resultCheckerFeesByGrade).toLocaleString()} to unlock and view them anytime.
                         </p>
                         {onOpenResultChecker && (
                           <button
@@ -929,7 +931,7 @@ export const ParentDashboard: React.FC<ParentDashboardProps> = ({
                   }
 
                   if (!isPaid) {
-                    const feeAmt = getResultFeeAmount(bankAccountConfig, resultCheckerFees, selectedReportTerm, activeSession);
+                    const feeAmt = getResultFeeAmount(bankAccountConfig, resultCheckerFees, selectedReportTerm, activeSession, activeChild.grade, resultCheckerFeesByGrade);
                     return (
                       <div className="p-6 sm:p-8 text-center bg-amber-50 rounded-2xl border-2 border-yellow-400 space-y-3">
                         <div className="text-3xl">🔒</div>
@@ -1829,7 +1831,7 @@ export const ParentDashboard: React.FC<ParentDashboardProps> = ({
           payerName={parent.fullName}
           payerEmail={parent.email}
           fallbackPublicKey={activeBank.paystackPublicKey}
-          feeAmount={getResultFeeAmount(bankAccountConfig, resultCheckerFees, selectedReportTerm, activeSession)}
+          feeAmount={getResultFeeAmount(bankAccountConfig, resultCheckerFees, selectedReportTerm, activeSession, showPaystackModalForChild.grade, resultCheckerFeesByGrade)}
           onSuccess={(paymentRecord) => {
             onSubmitFeePayment(paymentRecord);
             setShowPaystackModalForChild(null);

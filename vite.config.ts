@@ -40,7 +40,7 @@ function safeDisabledHmrClientPlugin(): Plugin {
         );
         patched = patched.replace(
           'const socket = options.createConnection();',
-          'if (typeof WebSocket === "undefined") return; const socket = options.createConnection();'
+          'return;'
         );
         return { code: patched, map: null };
       }

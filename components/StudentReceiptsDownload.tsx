@@ -45,7 +45,7 @@ export const StudentReceiptsDownload: React.FC<StudentReceiptsDownloadProps> = (
     );
   }, [activeStudent, payments]);
 
-  const confirmedPayments = studentPayments.filter(p => p.status === 'confirmed' || (!p.status));
+  const confirmedPayments = studentPayments.filter(p => p.status === 'confirmed' || p.status === 'paid' || (!p.status));
   const pendingPayments = studentPayments.filter(p => p.status === 'pending');
   const totalPaidConfirmed = confirmedPayments.reduce((sum, p) => sum + p.amount, 0);
 
@@ -307,7 +307,7 @@ export const StudentReceiptsDownload: React.FC<StudentReceiptsDownloadProps> = (
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
               {studentPayments.map((payment) => {
-                const isConfirmed = payment.status === 'confirmed' || (!payment.status);
+                const isConfirmed = payment.status === 'confirmed' || payment.status === 'paid' || (!payment.status);
                 const isPending = payment.status === 'pending';
                 const isDeclined = payment.status === 'declined';
 
@@ -770,7 +770,7 @@ export const StudentReceiptsDownload: React.FC<StudentReceiptsDownloadProps> = (
                   </thead>
                   <tbody className="divide-y divide-slate-200">
                     {studentPayments.map((p) => {
-                      const isConfirmed = p.status === 'confirmed' || (!p.status);
+                      const isConfirmed = p.status === 'confirmed' || p.status === 'paid' || (!p.status);
                       return (
                         <tr key={p.id} className="hover:bg-slate-50">
                           <td className="p-2.5 font-mono font-bold text-blue-950 break-all">{p.id}</td>

@@ -367,6 +367,9 @@ const App: React.FC = () => {
             announcements: (dbState.announcements && dbState.announcements.length > 0) ? dbState.announcements : prev.announcements,
             applications: (dbState.applications && dbState.applications.length > 0) ? dbState.applications : prev.applications,
             fees: (dbState.fees && Object.keys(dbState.fees).length > 0) ? dbState.fees : prev.fees,
+            resultCheckerFeesByGrade: (dbState.resultCheckerFeesByGrade && Object.keys(dbState.resultCheckerFeesByGrade).length > 0)
+              ? dbState.resultCheckerFeesByGrade
+              : prev.resultCheckerFeesByGrade,
             academicCalendar: dbState.academicCalendar || prev.academicCalendar,
             timetables: (dbState.timetables && dbState.timetables.length > 0) ? dbState.timetables : prev.timetables,
             examTimetables: (dbState.examTimetables && dbState.examTimetables.length > 0) ? dbState.examTimetables : prev.examTimetables,
@@ -407,14 +410,18 @@ const App: React.FC = () => {
     realtimeService.updateFee(grade, amount);
   };
 
-  const updateAllFees = (newFees: { [key: string]: number }) => {
+  const updateAllFees = (newFees: { [key: string]: number }, newResultFees?: { [key: string]: number }) => {
     setState(prev => {
       // Complete replacement: old database values are deleted and strictly new configuration is stored
-      const updated = { ...prev, fees: newFees };
+      const updated = {
+        ...prev,
+        fees: newFees,
+        resultCheckerFeesByGrade: newResultFees ?? prev.resultCheckerFeesByGrade
+      };
       stateService.saveState(updated);
       return updated;
     });
-    realtimeService.replaceFeeConfiguration(newFees);
+    realtimeService.replaceFeeConfiguration(newFees, newResultFees);
   };
 
   const handleUpdateUserPagesAccess = (newAccessState: UserPagesAccessState) => {
@@ -2092,6 +2099,7 @@ const App: React.FC = () => {
               onLogout={handleLogout}
               bankAccountConfig={state.bankAccountConfig}
               resultCheckerFees={state.resultCheckerFees}
+              resultCheckerFeesByGrade={state.resultCheckerFeesByGrade}
               examTimetables={state.examTimetables || []}
             />
           ) : (
@@ -2867,6 +2875,7 @@ const App: React.FC = () => {
                 }}
                 bankAccountConfig={state.bankAccountConfig}
                 resultCheckerFees={state.resultCheckerFees}
+                resultCheckerFeesByGrade={state.resultCheckerFeesByGrade}
               />
             </div>
           </div>
@@ -2911,6 +2920,7 @@ const App: React.FC = () => {
                 calendar={state.academicCalendar}
                 onUpdateFee={updateFees}
                 onUpdateAllFees={updateAllFees}
+                resultCheckerFeesByGrade={state.resultCheckerFeesByGrade}
                 userPagesAccess={state.userPagesAccess}
                 onUpdateUserPagesAccess={handleUpdateUserPagesAccess}
                 onAddAnnouncement={addAnnouncement}
@@ -2990,6 +3000,7 @@ const App: React.FC = () => {
                 calendar={state.academicCalendar}
                 onUpdateFee={updateFees}
                 onUpdateAllFees={updateAllFees}
+                resultCheckerFeesByGrade={state.resultCheckerFeesByGrade}
                 userPagesAccess={state.userPagesAccess}
                 onUpdateUserPagesAccess={handleUpdateUserPagesAccess}
                 onAddAnnouncement={addAnnouncement}
@@ -3108,6 +3119,7 @@ const App: React.FC = () => {
                 calendar={state.academicCalendar}
                 onUpdateFee={updateFees}
                 onUpdateAllFees={updateAllFees}
+                resultCheckerFeesByGrade={state.resultCheckerFeesByGrade}
                 userPagesAccess={state.userPagesAccess}
                 onUpdateUserPagesAccess={handleUpdateUserPagesAccess}
                 onAddAnnouncement={addAnnouncement}

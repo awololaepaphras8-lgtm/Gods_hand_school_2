@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { CbtAttempt, CbtExam, CbtOptionKey, StudentAccount } from '../types';
+import { CbtAttempt, CbtExam, CbtOptionKey, CbtQuestion, StudentAccount } from '../types';
 import { GRADE_ORDER } from '../constants';
 
 interface StudentCbtPortalProps {
@@ -18,6 +18,26 @@ const formatCountdown = (secondsLeft: number): string => {
   const mins = Math.floor(safe / 60);
   const secs = safe % 60;
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+};
+
+const shuffleQuestionsArray = <T,>(items: T[]): T[] => {
+  const copy = [...items];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    const tmp = copy[i];
+    copy[i] = copy[j];
+    copy[j] = tmp;
+  }
+  return copy;
+};
+
+const getEffectiveQuestionCount = (exam: CbtExam): number => {
+  const bankLength = exam.questions?.length || 0;
+  if (bankLength === 0) return 0;
+  if (exam.questionsPerStudent && exam.questionsPerStudent > 0) {
+    return Math.min(exam.questionsPerStudent, bankLength);
+  }
+  return bankLength;
 };
 
 export const StudentCbtPortal: React.FC<StudentCbtPortalProps> = ({
@@ -45,6 +65,7 @@ export const StudentCbtPortal: React.FC<StudentCbtPortalProps> = ({
   const [entryError, setEntryError] = useState<string>('');
 
   // Active exam state
+  const [assignedQuestions, setAssignedQuestions] = useState<CbtQuestion[]>([]);
   const [currentIndex, setCurrentIndex] = useState<number>(0);
   const [answers, setAnswers] = useState<Record<string, CbtOptionKey>>({});
   const [secondsLeft, setSecondsLeft] = useState<number>(0);
@@ -57,6 +78,8 @@ export const StudentCbtPortal: React.FC<StudentCbtPortalProps> = ({
   const submittedGuardRef = useRef<boolean>(false);
   const answersRef = useRef<Record<string, CbtOptionKey>>({});
   answersRef.current = answers;
+  const assignedQuestionsRef = useRef<CbtQuestion[]>([]);
+  assignedQuestionsRef.current = assignedQuestions;
 
   useEffect(() => {
     if (initialExamId) {
@@ -100,6 +123,15 @@ export const StudentCbtPortal: React.FC<StudentCbtPortalProps> = ({
 
     setEntryError('');
     submittedGuardRef.current = false;
+
+    const fullBank = activeExam.questions || [];
+    const shouldShuffle = activeExam.shuffleQuestions !== false;
+    const pool = shouldShuffle ? shuffleQuestionsArray(fullBank) : [...fullBank];
+    const countToDraw = getEffectiveQuestionCount(activeExam);
+    const drawnForStudent = pool.slice(0, countToDraw);
+
+    assignedQuestionsRef.current = drawnForStudent;
+    setAssignedQuestions(drawnForStudent);
     setAnswers({});
     setCurrentIndex(0);
     setShowSubmitConfirm(false);
@@ -117,7 +149,10 @@ export const StudentCbtPortal: React.FC<StudentCbtPortalProps> = ({
     setIsSubmitting(true);
     setShowSubmitConfirm(false);
 
-    const questions = activeExam.questions || [];
+    const questions =
+      assignedQuestionsRef.current.length > 0
+        ? assignedQuestionsRef.current
+        : (activeExam.questions || []).slice(0, getEffectiveQuestionCount(activeExam));
     const recordedAnswers = { ...answersRef.current };
     let score = 0;
 
@@ -186,11 +221,15 @@ export const StudentCbtPortal: React.FC<StudentCbtPortalProps> = ({
     return () => window.clearInterval(timer);
   }, [phase, secondsLeft === 0]);
 
-  const currentQuestion = activeExam?.questions?.[currentIndex] || null;
-  const answeredCount = activeExam
-    ? activeExam.questions.filter(q => Boolean(answers[q.id])).length
-    : 0;
-  const totalQuestions = activeExam?.questions?.length || 0;
+  const activeQuestionsList =
+    assignedQuestions.length > 0
+      ? assignedQuestions
+      : activeExam
+        ? activeExam.questions.slice(0, getEffectiveQuestionCount(activeExam))
+        : [];
+  const currentQuestion = activeQuestionsList[currentIndex] || null;
+  const answeredCount = activeQuestionsList.filter(q => Boolean(answers[q.id])).length;
+  const totalQuestions = activeQuestionsList.length;
   const isTimeCritical = secondsLeft <= 30;
   const isTimeWarning = secondsLeft > 30 && secondsLeft <= 120;
 
@@ -277,10 +316,16 @@ export const StudentCbtPortal: React.FC<StudentCbtPortalProps> = ({
                     <h4 className="font-serif font-black text-lg text-blue-950 break-words">
                       {exam.title}
                     </h4>
-                    <div className="flex items-center gap-4 pt-2 text-xs font-bold text-slate-600 tabular-nums">
-                      <span>{exam.questions.length} Questions</span>
+                    <div className="flex flex-wrap items-center gap-3 pt-2 text-xs font-bold text-slate-600 tabular-nums">
+                      <span>{getEffectiveQuestionCount(exam)} Questions</span>
                       <span>•</span>
                       <span>{exam.durationMinutes} Minutes</span>
+                      {exam.shuffleQuestions !== false && (
+                        <>
+                          <span>•</span>
+                          <span className="text-blue-800">Shuffled</span>
+                        </>
+                      )}
                     </div>
                   </div>
 
@@ -333,16 +378,20 @@ export const StudentCbtPortal: React.FC<StudentCbtPortalProps> = ({
 
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 bg-slate-50 border border-slate-200 rounded-2xl p-4 text-center">
               <div>
-                <span className="block text-[10px] font-bold uppercase text-slate-500">Questions</span>
-                <span className="text-lg font-black text-blue-950 tabular-nums">{activeExam.questions.length}</span>
+                <span className="block text-[10px] font-bold uppercase text-slate-500">Questions to Answer</span>
+                <span className="text-lg font-black text-blue-950 tabular-nums">
+                  {getEffectiveQuestionCount(activeExam)}
+                </span>
               </div>
               <div>
                 <span className="block text-[10px] font-bold uppercase text-slate-500">Duration</span>
                 <span className="text-lg font-black text-blue-950 tabular-nums">{activeExam.durationMinutes} min</span>
               </div>
               <div className="col-span-2 sm:col-span-1">
-                <span className="block text-[10px] font-bold uppercase text-slate-500">Format</span>
-                <span className="text-lg font-black text-blue-950">Objective A–D</span>
+                <span className="block text-[10px] font-bold uppercase text-slate-500">Delivery</span>
+                <span className="text-sm font-black text-blue-950">
+                  {activeExam.shuffleQuestions !== false ? 'Mixed Order (A–D)' : 'Objective A–D'}
+                </span>
               </div>
             </div>
 
@@ -576,7 +625,7 @@ export const StudentCbtPortal: React.FC<StudentCbtPortalProps> = ({
               </div>
 
               <div className="grid grid-cols-5 sm:grid-cols-6 lg:grid-cols-5 gap-2">
-                {activeExam.questions.map((q, idx) => {
+                {activeQuestionsList.map((q, idx) => {
                   const isCurrent = idx === currentIndex;
                   const isAnswered = Boolean(answers[q.id]);
                   return (
@@ -686,7 +735,7 @@ export const StudentCbtPortal: React.FC<StudentCbtPortalProps> = ({
                 Answer Breakdown
               </h4>
               <div className="space-y-3">
-                {activeExam.questions.map((q, idx) => {
+                {activeQuestionsList.map((q, idx) => {
                   const picked = submittedAttempt.answers[q.id];
                   const isCorrect = picked === q.correctOption;
                   return (

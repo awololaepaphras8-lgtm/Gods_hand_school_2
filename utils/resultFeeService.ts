@@ -29,20 +29,53 @@ export const VACATION_HARD_COPY_ASSURANCE_NOTE =
   "Official Vacation Notice to Parents & Guardians: When you pay to check and download your child's terminal report card online, please be assured that a formal printed hard copy with the official school crest and signature will also be issued to your child upon school vacation / closing day.";
 
 /**
- * Retrieve dynamic Result Checker fee from term fee table or school bank settings (defaults to ₦1,000)
+ * Retrieve dynamic Result Checker fee prioritizing per-class override, then term fee table,
+ * then school bank settings (defaults to ₦1,000).
  */
 export const getResultFeeAmount = (
   bankConfig?: SchoolBankAccountConfig | null,
   termFees?: ResultCheckerFeeRecord[] | null,
   term?: string,
-  session?: string
+  session?: string,
+  grade?: string,
+  resultCheckerFeesByGrade?: { [grade: string]: number } | null
 ): number => {
+  if (grade && resultCheckerFeesByGrade) {
+    const exactAmt = resultCheckerFeesByGrade[grade];
+    if (typeof exactAmt === 'number' && exactAmt > 0) {
+      return exactAmt;
+    }
+    const targetGradeNorm = normalizeGradeKey(grade);
+    const matchedEntry = Object.entries(resultCheckerFeesByGrade).find(
+      ([g, amt]) => normalizeGradeKey(g) === targetGradeNorm && typeof amt === 'number' && amt > 0
+    );
+    if (matchedEntry) {
+      return matchedEntry[1];
+    }
+  }
+
   if (termFees && termFees.length > 0) {
+    if (grade) {
+      const targetGradeNorm = normalizeGradeKey(grade);
+      const targetTermNorm = term ? normalizeTermKey(term) : null;
+      const gradeMatched = termFees.find(tf => {
+        if (tf.isActive === false || !tf.grade) return false;
+        if (normalizeGradeKey(tf.grade) !== targetGradeNorm) return false;
+        if (targetTermNorm && tf.term) {
+          return normalizeTermKey(tf.term) === targetTermNorm;
+        }
+        return true;
+      });
+      if (gradeMatched && gradeMatched.feeAmount > 0) {
+        return gradeMatched.feeAmount;
+      }
+    }
+
     if (term) {
       const targetTermNorm = normalizeTermKey(term);
       const targetSessionNorm = session ? normalizeSessionKey(session) : null;
       const matched = termFees.find(tf => {
-        if (tf.isActive === false) return false;
+        if (tf.isActive === false || tf.grade) return false;
         const matchesTerm = normalizeTermKey(tf.term) === targetTermNorm;
         if (!matchesTerm) return false;
         if (targetSessionNorm && tf.session) {
@@ -54,7 +87,7 @@ export const getResultFeeAmount = (
         return matched.feeAmount;
       }
     }
-    const activeRecord = termFees.find(tf => tf.isActive !== false && tf.feeAmount > 0);
+    const activeRecord = termFees.find(tf => tf.isActive !== false && !tf.grade && tf.feeAmount > 0);
     if (activeRecord) {
       return activeRecord.feeAmount;
     }
@@ -277,16 +310,35 @@ export const getDossierResultFeePayments = (
   });
 };
 
+const isPlaceholderPaystackKey = (key: string): boolean => {
+  const clean = key.trim();
+  return (
+    !clean ||
+    /^pk_(test|live)_x+$/i.test(clean) ||
+    clean === 'pk_test_godshand_result_access'
+  );
+};
+
 /**
  * Returns true only if a real Paystack public key (env VITE_PAYSTACK_PUBLIC_KEY or config key)
  * is configured; returns false when Paystack registration is pending.
  */
 export const isPaystackLiveConfigured = (fallbackConfigKey?: string): boolean => {
   const envKey = import.meta.env.VITE_PAYSTACK_PUBLIC_KEY;
-  if (envKey && typeof envKey === 'string' && /^pk_(live|test)_[a-zA-Z0-9]{10,}/.test(envKey.trim())) {
+  if (
+    envKey &&
+    typeof envKey === 'string' &&
+    !isPlaceholderPaystackKey(envKey) &&
+    /^pk_(live|test)_[a-zA-Z0-9]{10,}$/.test(envKey.trim())
+  ) {
     return true;
   }
-  if (fallbackConfigKey && typeof fallbackConfigKey === 'string' && /^pk_(live|test)_[a-zA-Z0-9]{10,}/.test(fallbackConfigKey.trim())) {
+  if (
+    fallbackConfigKey &&
+    typeof fallbackConfigKey === 'string' &&
+    !isPlaceholderPaystackKey(fallbackConfigKey) &&
+    /^pk_(live|test)_[a-zA-Z0-9]{10,}$/.test(fallbackConfigKey.trim())
+  ) {
     return true;
   }
   return false;
@@ -297,18 +349,107 @@ export const isPaystackLiveConfigured = (fallbackConfigKey?: string): boolean =>
  */
 export const getPaystackPublicKey = (fallbackConfigKey?: string): string => {
   const envKey = import.meta.env.VITE_PAYSTACK_PUBLIC_KEY;
-  if (envKey && typeof envKey === 'string' && envKey.trim().startsWith('pk_')) {
+  if (envKey && typeof envKey === 'string' && envKey.trim().startsWith('pk_') && !isPlaceholderPaystackKey(envKey)) {
     return envKey.trim();
   }
-  if (fallbackConfigKey && typeof fallbackConfigKey === 'string' && fallbackConfigKey.trim().startsWith('pk_')) {
+  if (
+    fallbackConfigKey &&
+    typeof fallbackConfigKey === 'string' &&
+    fallbackConfigKey.trim().startsWith('pk_') &&
+    !isPlaceholderPaystackKey(fallbackConfigKey)
+  ) {
     return fallbackConfigKey.trim();
   }
   // Public demonstration test key for sandbox verification while Paystack registration is pending
   return 'pk_test_godshand_result_access';
 };
 
+export interface PaystackBackendVerifyParams {
+  reference: string;
+  expectedAmountKobo: number;
+  email?: string;
+  studentId?: string;
+  grade?: string;
+  paymentType?: string;
+}
+
+export interface PaystackBackendVerifyResponse {
+  verified: boolean;
+  reference: string;
+  status?: string;
+  amount?: number;
+  currency?: string;
+  channel?: string;
+  paidAt?: string;
+  gatewayResponse?: string;
+  configured?: boolean;
+  error?: string;
+}
+
 /**
- * Factory to generate the database payload for a verified Paystack transaction
+ * Verifies a Paystack transaction reference with our backend endpoint (/api/paystack/verify)
+ * BEFORE marking any school fee or result checker fee as paid.
+ */
+export const verifyPaystackTransactionWithBackend = async (
+  params: PaystackBackendVerifyParams
+): Promise<PaystackBackendVerifyResponse> => {
+  const baseUrl = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '');
+  const endpoint = `${baseUrl}/api/paystack/verify`;
+
+  try {
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json'
+      },
+      body: JSON.stringify({
+        reference: params.reference,
+        expectedAmountKobo: Math.round(params.expectedAmountKobo),
+        email: params.email,
+        studentId: params.studentId,
+        grade: params.grade,
+        paymentType: params.paymentType
+      })
+    });
+
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data || data.verified !== true) {
+      return {
+        verified: false,
+        reference: params.reference,
+        configured: data?.configured,
+        status: data?.status,
+        error:
+          data?.error ||
+          `Paystack backend verification failed (HTTP ${res.status}). Fee remains unpaid.`
+      };
+    }
+
+    return {
+      verified: true,
+      reference: data.reference || params.reference,
+      status: data.status || 'success',
+      amount: typeof data.amount === 'number' ? data.amount : params.expectedAmountKobo,
+      currency: data.currency || 'NGN',
+      channel: data.channel || 'paystack',
+      paidAt: data.paidAt || new Date().toISOString(),
+      gatewayResponse: data.gatewayResponse || 'Successful'
+    };
+  } catch (err) {
+    return {
+      verified: false,
+      reference: params.reference,
+      error:
+        err instanceof Error
+          ? `Could not reach backend verification server: ${err.message}`
+          : 'Could not reach backend verification server.'
+    };
+  }
+};
+
+/**
+ * Factory to generate the database payload for a verified Paystack result-checker transaction
  */
 export const buildResultFeePaymentPayload = (
   student: StudentAccount,
@@ -330,7 +471,7 @@ export const buildResultFeePaymentPayload = (
     amountRemaining: 0,
     totalExpected: feeAmount,
     type: 'result_fee',
-    status: 'paid', // marked as paid/confirmed in database
+    status: 'paid', // marked as paid/confirmed after backend verification
     term: term,
     session: session,
     receiptNumber: `RCP-PSK-${Date.now().toString().slice(-6)}`,
@@ -339,8 +480,8 @@ export const buildResultFeePaymentPayload = (
     payerName: payerName || `${student.name}'s Sponsor`,
     receiptFileName: `Paystack_Result_Pass_${transactionRef}.pdf`,
     studentNote: `Paystack online payment of ₦${feeAmount.toLocaleString()} for ${student.name} (${effectiveGrade}) • ${term} (${session}) Official Report Card Access. ${VACATION_HARD_COPY_ASSURANCE_NOTE}`,
-    adminNote: `Paystack Verified Transaction Ref: ${transactionRef}. Permanent clearance granted for ${effectiveGrade} • ${term} (${session}) — ₦${feeAmount.toLocaleString()}.`,
+    adminNote: `Paystack Backend-Verified Ref: ${transactionRef}. Permanent clearance granted for ${effectiveGrade} • ${term} (${session}) — ₦${feeAmount.toLocaleString()}.`,
     reviewedAt: new Date().toISOString(),
-    reviewedBy: 'Paystack Gateway Automated Clearance'
+    reviewedBy: 'Paystack Gateway (Backend Verified)'
   };
 };

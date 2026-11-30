@@ -466,6 +466,7 @@ export interface ResultCheckerFeeRecord {
   id: string;
   term: string; // 'First Term' | 'Second Term' | 'Third Term'
   session: string; // e.g. '2025/2026 Academic Session'
+  grade?: GradeLevel; // Optional per-class override
   feeAmount: number; // in Naira e.g. 1000
   feeKobo?: number; // feeAmount * 100 e.g. 100000
   description?: string;
@@ -564,6 +565,8 @@ export interface CbtExam {
   subject: string;
   grade: GradeLevel | string;
   durationMinutes: number;
+  questionsPerStudent?: number;
+  shuffleQuestions?: boolean;
   isPublished: boolean;
   createdBy?: string;
   createdAt: string;
@@ -616,6 +619,7 @@ export interface AppState {
   assignmentSubmissions?: AssignmentSubmission[];
   gradingCriteria?: GradingCriterion[];
   resultCheckerFees?: ResultCheckerFeeRecord[];
+  resultCheckerFeesByGrade?: FeeStructure;
   cbtExams?: CbtExam[];
   cbtAttempts?: CbtAttempt[];
 }

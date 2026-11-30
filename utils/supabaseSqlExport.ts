@@ -95,6 +95,7 @@ CREATE TABLE IF NOT EXISTS public.fee_structures (
   id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
   grade TEXT UNIQUE NOT NULL,
   amount NUMERIC(12, 2) NOT NULL,
+  result_checker_fee NUMERIC(12, 2) DEFAULT 1000 NOT NULL,
   term TEXT DEFAULT 'First Term' NOT NULL,
   updated_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL
 );
@@ -107,7 +108,7 @@ CREATE TABLE IF NOT EXISTS public.fee_payments (
   grade TEXT NOT NULL,
   amount NUMERIC(12, 2) NOT NULL,
   type TEXT NOT NULL CHECK (type IN ('full', 'installment_1', 'installment_2', 'result_fee')),
-  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'confirmed', 'declined')),
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'confirmed', 'declined', 'paid')),
   date TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL,
   payer_name TEXT,
   bank_name TEXT,
@@ -418,11 +419,16 @@ CREATE TABLE IF NOT EXISTS public.cbt_exams (
   subject TEXT NOT NULL,
   grade TEXT NOT NULL,
   duration_minutes INT NOT NULL CHECK (duration_minutes > 0),
+  questions_per_student INT,
+  shuffle_questions BOOLEAN DEFAULT TRUE NOT NULL,
   is_published BOOLEAN DEFAULT TRUE NOT NULL,
   created_by TEXT DEFAULT 'School Administrator',
   created_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL,
   updated_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL
 );
+
+ALTER TABLE public.cbt_exams ADD COLUMN IF NOT EXISTS questions_per_student INT;
+ALTER TABLE public.cbt_exams ADD COLUMN IF NOT EXISTS shuffle_questions BOOLEAN DEFAULT TRUE NOT NULL;
 
 CREATE TABLE IF NOT EXISTS public.cbt_questions (
   id TEXT PRIMARY KEY,
@@ -498,6 +504,14 @@ ALTER TABLE public.fee_payments ADD COLUMN IF NOT EXISTS session TEXT DEFAULT '2
 ALTER TABLE public.fee_payments ADD COLUMN IF NOT EXISTS receipt_file_type TEXT;
 ALTER TABLE public.fee_payments ADD COLUMN IF NOT EXISTS receipt_uploaded_at TIMESTAMPTZ;
 ALTER TABLE public.fee_payments ADD COLUMN IF NOT EXISTS messages JSONB DEFAULT '[]'::jsonb;
+ALTER TABLE public.fee_structures ADD COLUMN IF NOT EXISTS result_checker_fee NUMERIC(12, 2) DEFAULT 1000;
+DO $$
+BEGIN
+  ALTER TABLE public.fee_payments DROP CONSTRAINT IF EXISTS fee_payments_status_check;
+  ALTER TABLE public.fee_payments ADD CONSTRAINT fee_payments_status_check
+    CHECK (status IN ('pending', 'confirmed', 'declined', 'paid'));
+EXCEPTION WHEN OTHERS THEN NULL;
+END $$;
 ALTER TABLE public.school_bank_account_config ADD COLUMN IF NOT EXISTS result_checker_fee NUMERIC(10, 2) DEFAULT 1000.00;
 
 ALTER TABLE public.student_results ADD COLUMN IF NOT EXISTS ca_score NUMERIC(5, 2);
@@ -3650,11 +3664,16 @@ CREATE TABLE IF NOT EXISTS public.cbt_exams (
   subject TEXT NOT NULL,
   grade TEXT NOT NULL,
   duration_minutes INT NOT NULL CHECK (duration_minutes > 0),
+  questions_per_student INT,
+  shuffle_questions BOOLEAN DEFAULT TRUE NOT NULL,
   is_published BOOLEAN DEFAULT TRUE NOT NULL,
   created_by TEXT DEFAULT 'School Administrator',
   created_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL,
   updated_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL
 );
+
+ALTER TABLE public.cbt_exams ADD COLUMN IF NOT EXISTS questions_per_student INT;
+ALTER TABLE public.cbt_exams ADD COLUMN IF NOT EXISTS shuffle_questions BOOLEAN DEFAULT TRUE NOT NULL;
 
 CREATE TABLE IF NOT EXISTS public.cbt_questions (
   id TEXT PRIMARY KEY,

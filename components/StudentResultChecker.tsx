@@ -17,6 +17,7 @@ import {
   getPaystackPublicKey,
   buildResultFeePaymentPayload,
   getResultFeeAmount,
+  verifyPaystackTransactionWithBackend,
   formatSubjectName,
   VACATION_HARD_COPY_ASSURANCE_NOTE,
   normalizeGradeKey,
@@ -28,7 +29,7 @@ import {
   isPaystackLiveConfigured
 } from '../utils/resultFeeService';
 import { PaystackResultFeeModal } from './PaystackResultFeeModal';
-import { PaystackButton } from 'react-paystack';
+import { PaystackCheckoutButton, PaystackCheckoutResponse } from './PaystackCheckoutButton';
 import { OFFICIAL_SCHOOL_DOMAIN } from '../constants';
 import { uploadMediaToStorage } from '../services/supabaseService';
 
@@ -51,6 +52,7 @@ interface StudentResultCheckerProps {
   onGoToStudentAuth?: () => void;
   bankAccountConfig?: SchoolBankAccountConfig;
   resultCheckerFees?: ResultCheckerFeeRecord[];
+  resultCheckerFeesByGrade?: { [grade: string]: number };
 }
 
 interface ResultDossierKey {
@@ -83,7 +85,8 @@ export const StudentResultChecker: React.FC<StudentResultCheckerProps> = ({
   onSubmitResultPayment,
   onBack,
   bankAccountConfig,
-  resultCheckerFees
+  resultCheckerFees,
+  resultCheckerFeesByGrade
 }) => {
   const defaultSession = '2025/2026 Academic Session';
 
@@ -298,46 +301,79 @@ export const StudentResultChecker: React.FC<StudentResultCheckerProps> = ({
   const declinedResultPayment = dossierPayments.find(p => p.status === 'declined');
   const confirmedResultPayment = dossierPayments.find(p => p.status === 'confirmed' || p.status === 'paid');
 
-  // Fee amount for the active dossier term
+  // Fee amount for the active dossier class & term
   const currentResultFee = activeDossier
-    ? getResultFeeAmount(bankAccountConfig, resultCheckerFees, activeDossier.term, activeDossier.session)
+    ? getResultFeeAmount(
+        bankAccountConfig,
+        resultCheckerFees,
+        activeDossier.term,
+        activeDossier.session,
+        activeDossier.grade,
+        resultCheckerFeesByGrade
+      )
     : RESULT_FEE_AMOUNT_NAIRA;
-  const currentResultFeeKobo = currentResultFee * 100;
+  const currentResultFeeKobo = Math.round(currentResultFee * 100);
+
+  const [isVerifyingPaystack, setIsVerifyingPaystack] = useState(false);
+  const [paystackVerifyError, setPaystackVerifyError] = useState('');
 
   // Paystack checkout configuration
   const paystackKey = getPaystackPublicKey(bankAccountConfig?.paystackPublicKey);
   const paystackLiveConfigured = isPaystackLiveConfigured(bankAccountConfig?.paystackPublicKey);
-  const inlineTxRef = activeChild
-    ? `PSK-PAR-${activeChild.id.replace(/[^a-zA-Z0-9]/g, '')}-${Date.now()}`
-    : `PSK-${Date.now()}`;
+  const inlineTxRef = useMemo(
+    () =>
+      activeChild
+        ? `PSK-PAR-${activeChild.id.replace(/[^a-zA-Z0-9]/g, '')}-${Date.now()}`
+        : `PSK-${Date.now()}`,
+    [activeChild?.id, activeDossier?.key]
+  );
   const parentEmailForPaystack =
     currentParent?.email ||
     activeChild?.parentEmail ||
     activeChild?.email ||
     'parent@godshandmodelschool.com';
 
-  const inlinePaystackConfig = {
-    reference: inlineTxRef,
-    email: parentEmailForPaystack,
-    amount: currentResultFeeKobo,
-    publicKey: paystackKey,
-    currency: 'NGN',
-    metadata: {
-      custom_fields: [
-        { display_name: 'Parent / Sponsor', variable_name: 'parent_name', value: currentParent?.fullName || '' },
-        { display_name: 'Student Name', variable_name: 'student_name', value: activeChild?.name || '' },
-        { display_name: 'Student ID', variable_name: 'student_id', value: activeChild?.id || '' },
-        { display_name: 'Academic Class', variable_name: 'grade', value: activeDossier?.grade || '' },
-        { display_name: 'Academic Term', variable_name: 'term', value: activeDossier?.term || schoolActiveTerm },
-        { display_name: 'Academic Session', variable_name: 'session', value: activeDossier?.session || defaultSession },
-        { display_name: 'Fee Type', variable_name: 'fee_type', value: 'result_checker_fee' }
-      ]
-    }
-  };
-
   const handlePaystackPaymentSuccess = (paymentRecord: Omit<FeePayment, 'id' | 'date'>) => {
     onSubmitResultPayment(paymentRecord);
     setShowPaystackModal(false);
+  };
+
+  const handleInlinePaystackCallback = async (res: PaystackCheckoutResponse) => {
+    if (!activeChild || !activeDossier || !currentParent) return;
+    setPaystackVerifyError('');
+    setIsVerifyingPaystack(true);
+
+    const ref = res?.reference || inlineTxRef;
+    const verification = await verifyPaystackTransactionWithBackend({
+      reference: ref,
+      expectedAmountKobo: currentResultFeeKobo,
+      email: parentEmailForPaystack,
+      studentId: activeChild.id,
+      grade: activeDossier.grade,
+      paymentType: 'result_fee'
+    });
+
+    if (!verification.verified) {
+      setIsVerifyingPaystack(false);
+      setPaystackVerifyError(
+        verification.error ||
+          'Backend Paystack verification failed. Result access remains locked.'
+      );
+      return;
+    }
+
+    const payload = buildResultFeePaymentPayload(
+      activeChild,
+      activeDossier.term,
+      activeDossier.session,
+      verification.reference,
+      currentParent.fullName,
+      parentEmailForPaystack,
+      currentResultFee,
+      activeDossier.grade
+    );
+    setIsVerifyingPaystack(false);
+    handlePaystackPaymentSuccess(payload);
   };
 
   // Manual Bank Receipt Upload handlers (uploads to Supabase Storage with Data URL fallback)
@@ -378,7 +414,7 @@ export const StudentResultChecker: React.FC<StudentResultCheckerProps> = ({
       return;
     }
     if (!receiptImage) {
-      setUploadError('Please attach a photo or screenshot of your ₦1,000 bank transfer receipt.');
+      setUploadError(`Please attach a photo or screenshot of your ₦${currentResultFee.toLocaleString()} bank transfer receipt.`);
       return;
     }
 
@@ -447,7 +483,7 @@ export const StudentResultChecker: React.FC<StudentResultCheckerProps> = ({
                   Parent Result Checker
                 </h1>
                 <p className="text-[11px] sm:text-xs text-blue-200 uppercase font-black tracking-wider mt-0.5 break-words">
-                  Admin-Approved Broadcast • ₦1,000 Per Term • Permanent Class Archives
+                  Admin-Approved Broadcast • Per-Class Result Fee • Permanent Class Archives
                 </p>
               </div>
             </div>
@@ -899,25 +935,32 @@ export const StudentResultChecker: React.FC<StudentResultCheckerProps> = ({
                     <div className="flex flex-col sm:flex-row gap-3 pt-2">
                       <div className="flex-1">
                         {paystackLiveConfigured ? (
-                          <PaystackButton
-                            {...inlinePaystackConfig}
-                            text={`⚡ Pay ₦${currentResultFee.toLocaleString()} with Paystack (Instant Unlock)`}
-                            onSuccess={(res: any) => {
-                              const ref = res?.reference || inlineTxRef;
-                              const payload = buildResultFeePaymentPayload(
-                                activeChild,
-                                activeDossier.term,
-                                activeDossier.session,
-                                ref,
-                                currentParent.fullName,
-                                parentEmailForPaystack,
-                                currentResultFee,
-                                activeDossier.grade
-                              );
-                              handlePaystackPaymentSuccess(payload);
+                          <PaystackCheckoutButton
+                            email={parentEmailForPaystack}
+                            amount={currentResultFeeKobo}
+                            reference={inlineTxRef}
+                            publicKey={paystackKey}
+                            metadata={{
+                              custom_fields: [
+                                { display_name: 'Parent / Sponsor', variable_name: 'parent_name', value: currentParent.fullName || '' },
+                                { display_name: 'Student Name', variable_name: 'student_name', value: activeChild.name || '' },
+                                { display_name: 'Student ID', variable_name: 'student_id', value: activeChild.id || '' },
+                                { display_name: 'Academic Class', variable_name: 'grade', value: activeDossier.grade || '' },
+                                { display_name: 'Academic Term', variable_name: 'term', value: activeDossier.term || schoolActiveTerm },
+                                { display_name: 'Academic Session', variable_name: 'session', value: activeDossier.session || defaultSession },
+                                { display_name: 'Fee Type', variable_name: 'fee_type', value: 'result_checker_fee' }
+                              ]
                             }}
-                            onClose={() => {}}
-                            className="w-full min-h-[48px] py-3.5 px-5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-2xl font-black text-xs uppercase tracking-wider shadow-lg transition-all flex items-center justify-center gap-2 cursor-pointer active:scale-95 text-center break-words whitespace-normal"
+                            label={
+                              isVerifyingPaystack
+                                ? '⏳ Verifying Payment...'
+                                : `⚡ Pay ₦${currentResultFee.toLocaleString()} with Paystack (Instant Unlock)`
+                            }
+                            disabled={isVerifyingPaystack}
+                            onSuccess={handleInlinePaystackCallback}
+                            onClose={() => setIsVerifyingPaystack(false)}
+                            onError={(msg) => setPaystackVerifyError(msg)}
+                            className="w-full min-h-[48px] py-3.5 px-5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-2xl font-black text-xs uppercase tracking-wider shadow-lg transition-all flex items-center justify-center gap-2 cursor-pointer active:scale-95 text-center break-words whitespace-normal disabled:opacity-50"
                           />
                         ) : (
                           <button
@@ -941,32 +984,17 @@ export const StudentResultChecker: React.FC<StudentResultCheckerProps> = ({
                       </button>
                     </div>
 
+                    {paystackVerifyError && (
+                      <div className="p-3 bg-rose-950/70 border border-rose-400/60 rounded-xl text-xs font-bold text-rose-200 break-words">
+                        {paystackVerifyError}
+                      </div>
+                    )}
+
                     <div className="pt-2 border-t border-white/10 flex flex-col sm:flex-row justify-between items-center gap-3 text-xs">
                       <span className="text-[11px] text-emerald-400 font-bold flex items-center gap-1.5 break-words text-center sm:text-left">
                         <span className="shrink-0">🔒</span>
-                        <span>Secured: Verve, Mastercard, Visa, Bank Transfer & USSD</span>
+                        <span>Secured & Server-Verified: Verve, Mastercard, Visa, Bank Transfer & USSD</span>
                       </span>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const simRef = `SIM-PSK-${Date.now().toString().slice(-6)}`;
-                          const payload = buildResultFeePaymentPayload(
-                            activeChild,
-                            activeDossier.term,
-                            activeDossier.session,
-                            simRef,
-                            currentParent.fullName,
-                            parentEmailForPaystack,
-                            currentResultFee,
-                            activeDossier.grade
-                          );
-                          handlePaystackPaymentSuccess(payload);
-                        }}
-                        className="min-h-[44px] px-2 text-xs font-bold text-yellow-300 hover:text-yellow-200 underline cursor-pointer shrink-0"
-                      >
-                        Instant Test Clearance Mode →
-                      </button>
                     </div>
                   </div>
 

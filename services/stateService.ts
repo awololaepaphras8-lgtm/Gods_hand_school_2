@@ -901,6 +901,7 @@ export const stateService = {
           callSessions: parsed.callSessions || [],
           adminEvents: parsed.adminEvents || DEFAULT_STATE.adminEvents,
           resultCheckerFees: (parsed.resultCheckerFees && parsed.resultCheckerFees.length > 0) ? parsed.resultCheckerFees : DEFAULT_STATE.resultCheckerFees,
+          resultCheckerFeesByGrade: parsed.resultCheckerFeesByGrade || {},
           cbtExams: parsed.cbtExams || [],
           cbtAttempts: parsed.cbtAttempts || [],
           userPagesAccess: {

@@ -80,7 +80,8 @@ interface AdminPanelProps {
   activeStaffName?: string;
   onNavigateToView?: (view: any) => void;
   onUpdateFee: (grade: string, amount: number) => void;
-  onUpdateAllFees?: (newFees: { [key: string]: number }) => void;
+  onUpdateAllFees?: (newFees: { [key: string]: number }, newResultFees?: { [key: string]: number }) => void;
+  resultCheckerFeesByGrade?: FeeStructure;
   onAddAnnouncement: (title: string, content: string) => void;
   onUpdateAnnouncement?: (announcement: Announcement) => void;
   onDeleteAnnouncement?: (id: string) => void;
@@ -146,6 +147,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   resultPublishRequests = [],
   onUpdateFee,
   onUpdateAllFees,
+  resultCheckerFeesByGrade = {},
   onAddAnnouncement,
   onUpdateAnnouncement,
   onDeleteAnnouncement,
@@ -415,14 +417,36 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     setTempCalendar(calendar);
   }, [calendar]);
 
-  // Fee Configuration state & handlers
+  // Fee Configuration state & handlers (Tuition + Per-Class Result Checking Fee)
+  const buildDefaultResultFeesMap = () => {
+    const baseDefault = bankAccountConfig?.resultCheckerFee && bankAccountConfig.resultCheckerFee > 0
+      ? bankAccountConfig.resultCheckerFee
+      : 1000;
+    const map: { [key: string]: number } = {};
+    GRADE_ORDER.forEach(lvl => {
+      map[lvl] = (resultCheckerFeesByGrade && resultCheckerFeesByGrade[lvl] > 0)
+        ? resultCheckerFeesByGrade[lvl]
+        : baseDefault;
+    });
+    Object.entries(resultCheckerFeesByGrade || {}).forEach(([lvl, amt]) => {
+      if (typeof amt === 'number' && amt > 0) map[lvl] = amt;
+    });
+    return map;
+  };
+
   const [localFees, setLocalFees] = useState<{ [key: string]: number }>(fees);
+  const [localResultFees, setLocalResultFees] = useState<{ [key: string]: number }>(buildDefaultResultFeesMap);
+  const [bulkResultFeeInput, setBulkResultFeeInput] = useState<string>('1000');
   const [feesSaveMsg, setFeesSaveMsg] = useState('');
   const [isSavingFees, setIsSavingFees] = useState(false);
 
   useEffect(() => {
     setLocalFees(fees);
   }, [fees]);
+
+  useEffect(() => {
+    setLocalResultFees(buildDefaultResultFeesMap());
+  }, [resultCheckerFeesByGrade, bankAccountConfig?.resultCheckerFee]);
 
   const handleUpdateFeeChange = (level: string, value: number) => {
     setLocalFees(prev => ({
@@ -432,10 +456,29 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     setFeesSaveMsg('');
   };
 
+  const handleUpdateResultFeeChange = (level: string, value: number) => {
+    setLocalResultFees(prev => ({
+      ...prev,
+      [level]: Math.max(0, value)
+    }));
+    setFeesSaveMsg('');
+  };
+
+  const handleApplyAllClassesResultFee = (amount: number) => {
+    const clean = Math.max(100, Math.round(amount) || 1000);
+    const updated: { [key: string]: number } = {};
+    GRADE_ORDER.forEach(lvl => {
+      updated[lvl] = clean;
+    });
+    setLocalResultFees(prev => ({ ...prev, ...updated }));
+    setBulkResultFeeInput(String(clean));
+    setFeesSaveMsg(`⚡ Set Result Checking Fee to ₦${clean.toLocaleString()} across all classes in editor. Click "Update Fee Configuration" to publish.`);
+  };
+
   const handleSaveAllFees = () => {
     setIsSavingFees(true);
     if (onUpdateAllFees) {
-      onUpdateAllFees(localFees);
+      onUpdateAllFees(localFees, localResultFees);
     } else {
       Object.entries(localFees).forEach(([lvl, amt]) => {
         onUpdateFee(lvl, amt);
@@ -443,7 +486,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     }
     setTimeout(() => {
       setIsSavingFees(false);
-      setFeesSaveMsg(`✓ Fee configuration saved & synchronized across all student, parent, and payment portals at ${new Date().toLocaleTimeString()}!`);
+      setFeesSaveMsg(`✓ Tuition & per-class result checking fees saved and synchronized across all student, parent, and Paystack result checker portals at ${new Date().toLocaleTimeString()}!`);
       setTimeout(() => setFeesSaveMsg(''), 7000);
     }, 300);
   };
@@ -482,6 +525,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
   const handleResetFees = () => {
     setLocalFees(fees);
+    setLocalResultFees(buildDefaultResultFeesMap());
     setFeesSaveMsg('');
   };
 
@@ -1720,6 +1764,53 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               </div>
             )}
 
+            {/* Per-Class Result Checking Price Quick Controls (Paystack Result Checker Only) */}
+            <div className="p-4 sm:p-5 bg-gradient-to-r from-emerald-50 to-teal-50 border-2 border-emerald-200 rounded-3xl flex flex-col lg:flex-row lg:items-center justify-between gap-4 shadow-xs">
+              <div className="space-y-1 min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="px-2.5 py-0.5 bg-emerald-700 text-white font-black text-[10px] uppercase rounded-full tracking-wider">
+                    Paystack Result Checker Pricing
+                  </span>
+                  <span className="text-xs font-black text-emerald-950 uppercase">Per-Class Result Checking Fee</span>
+                </div>
+                <p className="text-xs text-emerald-900 font-medium break-words whitespace-normal">
+                  Set how much students/parents pay via Paystack to check and download results for each class below. School tuition fees remain direct bank transfer only.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {[500, 1000, 1500, 2000].map(preset => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => handleApplyAllClassesResultFee(preset)}
+                    className="min-h-[44px] px-3 py-2 bg-white hover:bg-emerald-700 hover:text-white text-emerald-900 border border-emerald-300 rounded-xl text-xs font-black transition-all shadow-xs"
+                  >
+                    All ₦{preset.toLocaleString()}
+                  </button>
+                ))}
+                <div className="flex items-center gap-1.5 bg-white border border-emerald-300 rounded-xl px-2.5 min-h-[44px]">
+                  <span className="text-xs font-black text-emerald-900">₦</span>
+                  <input
+                    type="number"
+                    min="100"
+                    step="100"
+                    value={bulkResultFeeInput}
+                    onChange={(e) => setBulkResultFeeInput(e.target.value)}
+                    className="w-20 bg-transparent text-xs font-mono font-black text-emerald-950 outline-none"
+                    aria-label="Bulk result checking fee amount"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleApplyAllClassesResultFee(parseInt(bulkResultFeeInput, 10) || 1000)}
+                    className="px-2.5 py-1.5 bg-emerald-700 hover:bg-emerald-600 text-white rounded-lg text-[10px] font-black uppercase"
+                  >
+                    Apply All
+                  </button>
+                </div>
+              </div>
+            </div>
+
             {/* Fee Input Grid Grouped by Academic Section */}
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 sm:gap-8">
               {GRADE_GROUPS.map(group => (
@@ -1735,12 +1826,16 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                     <div className="space-y-4">
                       {group.levels.map(level => {
                         const currentAmount = localFees[level] !== undefined ? localFees[level] : (fees[level] || 0);
+                        const defaultResultFee = bankAccountConfig?.resultCheckerFee && bankAccountConfig.resultCheckerFee > 0 ? bankAccountConfig.resultCheckerFee : 1000;
+                        const currentResultAmount = localResultFees[level] !== undefined
+                          ? localResultFees[level]
+                          : (resultCheckerFeesByGrade?.[level] || defaultResultFee);
                         return (
-                          <div key={level} className="flex flex-col space-y-1.5 p-3 rounded-2xl bg-white border border-slate-200 focus-within:border-blue-900 focus-within:ring-2 focus-within:ring-blue-100 transition-all">
+                          <div key={level} className="flex flex-col space-y-2.5 p-3.5 rounded-2xl bg-white border border-slate-200 focus-within:border-blue-900 focus-within:ring-2 focus-within:ring-blue-100 transition-all">
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <label className="text-xs font-black text-blue-950 uppercase tracking-wider break-words whitespace-normal">{level}</label>
                               <span className="text-[11px] font-bold text-slate-500 font-mono break-all">
-                                ₦{Number(currentAmount || 0).toLocaleString()}
+                                Tuition: ₦{Number(currentAmount || 0).toLocaleString()}
                               </span>
                             </div>
                             <div className="flex items-center gap-2 px-3 bg-slate-50/50 border border-slate-200 rounded-xl focus-within:bg-white focus-within:border-blue-900 min-h-[44px]">
@@ -1752,6 +1847,30 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                                 placeholder="0"
                                 className="py-2 w-full bg-transparent text-base font-black text-blue-950 outline-none font-mono"
                               />
+                            </div>
+
+                            {/* Result Checking Fee for this class */}
+                            <div className="pt-1.5 border-t border-slate-100 space-y-1">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <label className="text-[10px] font-black text-emerald-800 uppercase tracking-wider break-words">
+                                  Result Checking Fee (Paystack)
+                                </label>
+                                <span className="text-[10px] font-black text-emerald-700 font-mono">
+                                  ₦{Number(currentResultAmount || 0).toLocaleString()}
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-2 px-3 bg-emerald-50/60 border border-emerald-200 rounded-xl focus-within:bg-white focus-within:border-emerald-700 min-h-[40px]">
+                                <span className="text-emerald-800 font-black text-xs shrink-0">₦</span>
+                                <input
+                                  type="number"
+                                  min="0"
+                                  step="50"
+                                  value={currentResultAmount === 0 ? '' : currentResultAmount}
+                                  onChange={(e) => handleUpdateResultFeeChange(level, parseInt(e.target.value) || 0)}
+                                  placeholder="1000"
+                                  className="py-1.5 w-full bg-transparent text-sm font-black text-emerald-950 outline-none font-mono"
+                                />
+                              </div>
                             </div>
                           </div>
                         );
